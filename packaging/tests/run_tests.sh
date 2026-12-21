@@ -9,6 +9,7 @@ FETCH_AK3="$ROOT/packaging/scripts/fetch-anykernel3.sh"
 FETCH_KSU="$ROOT/packaging/scripts/fetch-kernelsu.sh"
 INTEGRATE_KSU="$ROOT/packaging/scripts/integrate-kernelsu.py"
 CONFIG_FRAGMENT="$ROOT/packaging/configs/rosemary-android.config"
+MTK_PATCH="$ROOT/packaging/patches/0001-mtk-weak-stub-export-guards.patch"
 OVERLAY="$ROOT/packaging/anykernel"
 AK3_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
 AK3_TARBALL_SHA="792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2"
@@ -55,6 +56,17 @@ expect_ok "bash -n fetch-kernelsu.sh" bash -n "$FETCH_KSU"
 expect_ok "python3 -m py_compile integrate-kernelsu.py" python3 -m py_compile "$INTEGRATE_KSU"
 expect_ok "bash -n run_tests.sh" bash -n "$0"
 expect_ok "python3 -m py_compile package.py" python3 -m py_compile "$PKG"
+expect_ok "MTK weak-export guard patch present with reviewed guards" bash -c '
+  test -s "$1" || exit 1
+  for tok in \
+    "#if !IS_ENABLED(CONFIG_SND_SOC_MEDIATEK)" \
+    register_3way_semaphore_notifier unregister_3way_semaphore_notifier \
+    "#if !IS_ENABLED(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM)" dmabuf_to_secure_handle \
+    "#if !IS_ENABLED(CONFIG_MTK_CLKBUF) || !IS_ENABLED(CONFIG_MTK_CLKBUF_V1)" \
+    clk_buf_voter_ctrl_by_id; do
+    grep -Fq -- "$tok" "$1" || exit 1
+  done
+' _ "$MTK_PATCH"
 
 echo "== AnyKernel3 / preflight install-flow tests (mock device, no writes) =="
 AKHOME="$TMP/akhome"
@@ -240,6 +252,8 @@ sed '/^CONFIG_KSU=/d' "$TMP/effective.config" > "$TMP/no-ksu.config"
 expect_fail_contains "effective config rejects missing CONFIG_KSU" "CONFIG_KSU must be =y" python3 "$PKG" validate-config "$TMP/no-ksu.config"
 sed '/^CONFIG_ANDROID_BINDER_IPC=/d' "$TMP/effective.config" > "$TMP/no-binder.config"
 expect_fail_contains "effective config rejects missing binder" "CONFIG_ANDROID_BINDER_IPC must be =y" python3 "$PKG" validate-config "$TMP/no-binder.config"
+{ cat "$TMP/effective.config"; printf 'CONFIG_MTK_SCP=y\n'; } > "$TMP/mtk-scp.config"
+expect_fail_contains "effective config rejects colliding mainline MTK_SCP" "CONFIG_MTK_SCP must remain disabled" python3 "$PKG" validate-config "$TMP/mtk-scp.config"
 
 echo "== KernelSU source provenance validation tests =="
 KSU_DIR="${NBK_TEST_KSU_DIR:-}"

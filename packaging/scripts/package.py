@@ -484,6 +484,11 @@ def validate_kernel_config(path: Path) -> dict:
     for sym in ("KSU_DEBUG", "KSU_DISABLE_MANAGER", "KSU_DISABLE_POLICY"):
         if f"CONFIG_{sym}" in values:
             problems.append(f"CONFIG_{sym} must remain unset/default n (found {values['CONFIG_' + sym]!r})")
+    # Mainline remoteproc MTK_SCP supports only mt8183/mt8192 and its weak
+    # scp_ipi_send() collides with the MT6785 legacy SCP implementation.
+    for sym in ("MTK_SCP", "RPMSG_MTK_SCP"):
+        if values.get(f"CONFIG_{sym}") not in (None, "n"):
+            problems.append(f"CONFIG_{sym} must remain disabled (found {values.get('CONFIG_' + sym)!r})")
     if problems:
         for pr in problems:
             print(f"CONFIG ERROR: {pr}", file=sys.stderr)

@@ -1,0 +1,42 @@
+--- a/drivers/misc/mediatek/mtk_stubs.c
++++ b/drivers/misc/mediatek/mtk_stubs.c
+@@ -9,11 +9,13 @@
+ #include <cpu_ctrl.h>
+ /* Youffx: no tee_client_api.h - using void * for all TEEC struct params */
+ 
+-/* --- mtk-afe-external (needs SND_SOC_MEDIATEK) --- */
++/* --- mtk-afe-external (real implementation when SND_SOC_MEDIATEK is enabled) --- */
++#if !IS_ENABLED(CONFIG_SND_SOC_MEDIATEK)
+ int __weak register_3way_semaphore_notifier(struct notifier_block *nb) { return 0; }
+ EXPORT_SYMBOL_GPL(register_3way_semaphore_notifier);
+ int __weak unregister_3way_semaphore_notifier(struct notifier_block *nb) { return 0; }
+ EXPORT_SYMBOL_GPL(unregister_3way_semaphore_notifier);
++#endif
+ 
+ /* --- IOMMU debug (needs MTK_IOMMU_MISC_DBG) --- */
+ int __weak mtk_iommu_register_fault_callback(unsigned int port, void *cb) { return 0; }
+@@ -23,8 +25,11 @@
+ void __weak mtk_dma_buf_set_name(void *dmabuf, const char *fmt, ...) { }
+ EXPORT_SYMBOL_GPL(mtk_dma_buf_set_name);
+ 
++/* Real dmabuf_to_secure_handle is provided/exported by mtk_sec_heap.c when MTK_TRUSTED_MEMORY_SUBSYSTEM is enabled. */
++#if !IS_ENABLED(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM)
+ u32 __weak dmabuf_to_secure_handle(void *dmabuf) { return 0; }
+ EXPORT_SYMBOL_GPL(dmabuf_to_secure_handle);
++#endif
+ 
+ /* --- CMDQ secure (needs MTK_GZ_TZ_SYSTEM) --- */
+ int __weak cmdq_sec_pkt_set_data(void *pkt, u64 a, u32 b, u8 c) { return 0; }
+@@ -157,9 +162,11 @@
+ void __weak mml_drm_split_info(void *submit, void *submit_pq) { }
+ EXPORT_SYMBOL_GPL(mml_drm_split_info);
+ 
+-/* --- CLKBUF voter (needs CLKBUF driver) --- */
++/* --- CLKBUF voter (real implementation when CLKBUF V1 is enabled) --- */
++#if !IS_ENABLED(CONFIG_MTK_CLKBUF) || !IS_ENABLED(CONFIG_MTK_CLKBUF_V1)
+ int __weak clk_buf_voter_ctrl_by_id(u8 subsys_id, int rc_req) { return 0; }
+ EXPORT_SYMBOL(clk_buf_voter_ctrl_by_id);
++#endif
+ 
+ /* --- n3d_fsync (N3D camera timestamp sync) --- */
+ int __weak n3d_init(void) { return 0; }
