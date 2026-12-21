@@ -34,12 +34,33 @@
       "commit": "79def611adf250e663835762febb1e2d76897b83",
       "role": "reference-only-until-kernel-base-verified",
       "license_review": "pending"
+    },
+    {
+      "name": "anykernel3-template",
+      "url": "https://github.com/osm0sis/AnyKernel3.git",
+      "branch": "master",
+      "commit": "41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1",
+      "tarball_url": "https://codeload.github.com/osm0sis/AnyKernel3/tar.gz/41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1",
+      "tarball_sha256": "792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2",
+      "role": "recovery-package-template-fetched-in-ci",
+      "license_review": "upstream LICENSE retained verbatim in ZIP; upstream tools binaries retain their own upstream provenance/licenses; package builder verifies pinned file hashes"
+    },
+    {
+      "name": "lineageos-rosemary-device-metadata",
+      "url": "https://github.com/LineageOS/android_device_xiaomi_rosemary.git",
+      "branch": "lineage-24.0",
+      "commit": "5f6de9f809b13816687e946b0ff67b236ba3b5a3",
+      "role": "boot-layout-evidence-only",
+      "license_review": "metadata inspected only; not redistributed"
     }
   ],
   "policy": {
     "clone_upstreams_in_ci": true,
     "copy_upstream_trees_into_this_repo": false,
     "flash_or_modify_device": false,
-    "claim_boot_compatibility_from_compile": false
+    "claim_boot_compatibility_from_compile": false,
+    "auto_release": false,
+    "auto_telegram": false,
+    "flashable_zip_artifact_only": true
   }
 }
