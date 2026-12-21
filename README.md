@@ -31,6 +31,7 @@ The primary install package is an experimental, device-checked AnyKernel3 recove
 
 - **Read before installing:** [`docs/FLASHING_AND_RESTORE.md`](docs/FLASHING_AND_RESTORE.md) — mandatory stock boot backup, recovery install flow, restore/rollback, and Magisk/KernelSU distinctions.
 - **Build and validation record:** [`docs/BUILD_AND_VALIDATION.md`](docs/BUILD_AND_VALIDATION.md)
+- **تقرير جلسة العمل الكامل (بالعربية):** [`docs/CHAT_REPORT.md`](docs/CHAT_REPORT.md)
 - **Hardware/software compatibility audit:** [`docs/ROSEMARY_COMPATIBILITY.md`](docs/ROSEMARY_COMPATIBILITY.md)
 - **Secondary MT6785 reference diff (rejected changes):** [`docs/MT6785_REFERENCE_DIFF.md`](docs/MT6785_REFERENCE_DIFF.md)
 - **Packaging implementation and local reproduction:** [`packaging/README.md`](packaging/README.md)
