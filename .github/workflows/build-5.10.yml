@@ -1,0 +1,83 @@
+name: NBKERNEL 5.10 - build only
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-5.10.yml"
+      - "manifest/sources.json"
+
+permissions:
+  contents: read
+
+jobs:
+  build-legacy:
+    name: Build MT6785 rosemary legacy 5.10
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout NBKERNEL integration repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache flex git libelf-dev liblz4-tool libncurses-dev libssl-dev lzop python3 rsync unzip zip zlib1g-dev
+
+      - name: Checkout pinned MT6785 kernel source
+        uses: actions/checkout@v4
+        with:
+          repository: Youffx/android_kernel_xiaomi_mt6785_5.10
+          ref: 2c84baa27eb6131c0314d4494f57980c12c0c5e8
+          path: kernel
+          fetch-depth: 1
+
+      - name: Verify source and configuration
+        run: |
+          cd kernel
+          echo "SOURCE_COMMIT=$(git rev-parse HEAD)" | tee ../source-info.txt
+          grep -m1 '^VERSION =' Makefile
+          grep -m1 '^PATCHLEVEL =' Makefile
+          test -f arch/arm64/configs/rosemary_defconfig
+          test -f COPYING
+          echo "Verified rosemary_defconfig and COPYING."
+
+      - name: Install Android Clang r522817
+        run: |
+          mkdir -p "$RUNNER_TEMP/clang"
+          curl -L --fail --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz" -o "$RUNNER_TEMP/clang.tar.gz"
+          tar -xzf "$RUNNER_TEMP/clang.tar.gz" -C "$RUNNER_TEMP/clang"
+          echo "$RUNNER_TEMP/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Build kernel image
+        env:
+          ARCH: arm64
+          LLVM: "1"
+          LLVM_IAS: "1"
+        run: |
+          set -o pipefail
+          cd kernel
+          make O=out rosemary_defconfig
+          make O=out -j"$(nproc)" Image.gz-dtb 2>&1 | tee ../build.log
+          test -s out/arch/arm64/boot/Image.gz-dtb
+          cp out/.config ../kernel.config
+          cp out/arch/arm64/boot/Image.gz-dtb ../Image.gz-dtb
+
+      - name: Record artifact hashes
+        if: always()
+        run: |
+          { sha256sum Image.gz-dtb 2>/dev/null || true; sha256sum kernel.config 2>/dev/null || true; } | tee artifact-sha256.txt
+
+      - name: Upload diagnostics (not flashable)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBKERNEL-5.10-build-${{ github.run_number }}
+          if-no-files-found: warn
+          path: |
+            Image.gz-dtb
+            kernel.config
+            build.log
+            source-info.txt
+            artifact-sha256.txt
+          retention-days: 14
