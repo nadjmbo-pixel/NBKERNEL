@@ -19,3 +19,7 @@ See AGENTS.md for mandatory OpenCode instructions, SOURCES.md for upstream prove
 
 ## Build
 Open Actions, select “NBKERNEL 5.10 - build only”, then Run workflow. Artifacts are diagnostic only, not flashable packages.
+
+## OpenCode execution
+
+OpenCode must follow [`OPENCODE_EXECUTION_RUNBOOK.md`](OPENCODE_EXECUTION_RUNBOOK.md) as the operational source of truth. It requires actual repository inspection, compatibility auditing, build-only CI work, and evidence-backed commits; documentation-only completion is not accepted.
