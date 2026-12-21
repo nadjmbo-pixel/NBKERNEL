@@ -159,7 +159,7 @@ python3 packaging/scripts/package.py build \
   --kernel-version 5.10.214 \
   --defconfig arch/arm64/configs/rosemary_defconfig \
   --compiler "<clang --version first line>" \
-  --cross-compile aarch64-linux-gnu- \
+  --cross-compile "LLVM=1 LLVM_IAS=1 (clang --target=aarch64-linux-gnu via scripts/Makefile.clang)" \
   --toolchain-details "<toolchain summary>" \
   --build-command "<exact build commands>" \
   --build-timestamp <ISO-8601 UTC timestamp> \

@@ -25,35 +25,35 @@ workspace without touching any device.
 | Baseline | Unmodified pinned source + `rosemary_defconfig` | Built and verified first, release expected `5.10.214-Genesis` |
 | Branding | `CONFIG_LOCALVERSION="-NBKERNEL"` via `scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"` after baseline success | Release expected `5.10.214-NBKERNEL`; upstream version not falsified |
 | Compiler | Android Clang `r522817` from `android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz` | Installed fresh on runner; archive SHA-256 recorded in `toolchain-info.txt` |
-| Cross tools | Ubuntu 22.04 `gcc-aarch64-linux-gnu`, `binutils-aarch64-linux-gnu`, `ccache` | `CC="ccache clang"` passed to make as a command-line override so Clang is actually used; `LD`/`AR`/`NM`/`OBJCOPY` use `aarch64-linux-gnu-*` binutils; host tools use gcc |
+| Cross tools | Android Clang `r522817` bundle with `LLVM=1 LLVM_IAS=1` | `LLVM=1` selects `clang`, `ld.lld`, `llvm-ar`, `llvm-nm`, `llvm-objcopy`, `llvm-objdump`, `llvm-readelf`, `llvm-strip` from the prebuilt toolchain; `LLVM_IAS=1` selects Clang integrated assembler; `scripts/Makefile.clang` sets `--target=aarch64-linux-gnu` for `ARCH=arm64`; host tools use host `gcc` |
 | AnyKernel3 template | `osm0sis/AnyKernel3` @ `41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1` | Tarball fetched via `packaging/scripts/fetch-anykernel3.sh`; SHA-256 `792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2` verified before extraction |
 | Boot-layout evidence | `LineageOS/android_device_xiaomi_rosemary` @ `5f6de9f809b13816687e946b0ff67b236ba3b5a3` (`lineage-24.0`) | `BoardConfig.mk` SHA-256 `0ad223739d92dcdc63c33ea670c2b69433f02fd41931fa5d2590bf838af9d59c`; `rootdir/etc/fstab.mt6785` SHA-256 `37d7392dfad833e88fe4293844e2ae5182b53bea6927cbaa81ba3e1f18a0073f` |
 
 ## Exact build recipe (workflow `.github/workflows/build-5.10.yml`)
 
 Environment/tool setup: `ubuntu-22.04`, dependencies `bc bison build-essential
-ccache curl flex git libelf-dev liblz4-tool libncurses-dev libssl-dev lzop
-python3 rsync unzip zip zlib1g-dev gcc-aarch64-linux-gnu
-binutils-aarch64-linux-gnu`, Android Clang `r522817` added to `PATH`.
+curl flex git libelf-dev liblz4-tool libncurses-dev libssl-dev lzop python3
+rsync unzip zip zlib1g-dev`, Android Clang `r522817` added to `PATH`.
 
 Compute arguments used for every kernel make invocation:
 
 ```sh
-MAKE_ARGS=(O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "CC=ccache clang" CLANG_TRIPLE=aarch64-linux-gnu-)
+MAKE_ARGS=(O=out ARCH=arm64 LLVM=1 LLVM_IAS=1)
 ```
 
-`LLVM`/`LLVM_IAS` are not set. `scripts/Makefile.clang` in the pinned tree adds
-`-integrated-as` and `--target=aarch64-linux-gnu` (derived from
-`CROSS_COMPILE`), so Clang uses its integrated assembler while linking uses
-the GNU binutils `aarch64-linux-gnu-ld`/`ar`/`nm`/`objcopy` selected by the
-kernel Makefile when `LLVM` is empty.
+The pinned tree (`scripts/Makefile.clang`) selects `--target=aarch64-linux-gnu`
+for `ARCH=arm64` when `CROSS_COMPILE` is empty; `LLVM=1` selects the LLVM
+binutils (`ld.lld`, `llvm-ar`, `llvm-nm`, `llvm-objcopy`, etc.) and
+`LLVM_IAS=1` forces Clang integrated assembler. This matches the previously
+successful pin in this repository; the earlier failed attempt used a
+mixed GNU-binutils experiment and was removed.
 
 ### 1. Unmodified baseline first
 
 ```sh
-make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- rosemary_defconfig
-make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) Image.gz-dtb
+make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 rosemary_defconfig
+make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 ```
 
 The workflow then saves `baseline.config`, `baseline.kernel.release`,
@@ -67,8 +67,8 @@ branding step does not run.
 
 ```sh
 scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
-make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) Image.gz-dtb
+make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 ```
 
 The workflow verifies `CONFIG_LOCALVERSION="-NBKERNEL"`, release
@@ -96,7 +96,7 @@ python3 packaging/scripts/package.py build \
   --kernel-version 5.10.214 \
   --defconfig arch/arm64/configs/rosemary_defconfig \
   --compiler "$(cat "$build_dir/compiler-version.txt")" \
-  --cross-compile aarch64-linux-gnu- \
+  --cross-compile "LLVM=1 LLVM_IAS=1 (clang --target=aarch64-linux-gnu via scripts/Makefile.clang)" \
   --toolchain-details "$(tr '\n' ';' < "$build_dir/toolchain-info.txt")" \
   --build-command "$(tr '\n' ';' < "$build_dir/build-command.txt")" \
   --build-timestamp "$(cat "$build_dir/build-timestamp.txt")" \

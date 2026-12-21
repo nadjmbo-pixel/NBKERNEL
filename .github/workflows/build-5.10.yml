@@ -71,7 +71,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev liblz4-tool libncurses-dev libssl-dev lzop python3 rsync unzip zip zlib1g-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          sudo apt-get install -y bc bison build-essential curl flex git libelf-dev liblz4-tool libncurses-dev libssl-dev lzop python3 rsync unzip zip zlib1g-dev
 
       - name: Install Android Clang r522817
         run: |
@@ -109,12 +109,10 @@ jobs:
             echo "clang_version=$(clang --version | sed -n '1p')"
             echo "--- clang --version ---"
             clang --version
-            echo "--- aarch64-linux-gnu-gcc --version ---"
-            aarch64-linux-gnu-gcc --version
-            echo "--- aarch64-linux-gnu-ld --version ---"
-            aarch64-linux-gnu-ld --version | sed -n '1p'
-            echo "--- ccache --version ---"
-            ccache --version | sed -n '1p'
+            echo "--- ld.lld --version ---"
+            ld.lld --version
+            echo "--- llvm-ar --version ---"
+            llvm-ar --version | sed -n '1p'
             echo "--- make --version ---"
             make --version | sed -n '1p'
             echo "--- python3 --version ---"
@@ -130,7 +128,7 @@ jobs:
           set -Eeuo pipefail
           set -o pipefail
           cd kernel
-          MAKE_ARGS=(O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "CC=ccache clang" CLANG_TRIPLE=aarch64-linux-gnu-)
+          MAKE_ARGS=(O=out ARCH=arm64 LLVM=1 LLVM_IAS=1)
           make "${MAKE_ARGS[@]}" rosemary_defconfig 2>&1 | tee ../build-output/baseline-config.log
           make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee -a ../build-output/baseline-config.log
           cp out/.config ../build-output/baseline.config
@@ -157,7 +155,7 @@ jobs:
           set -Eeuo pipefail
           set -o pipefail
           cd kernel
-          MAKE_ARGS=(O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "CC=ccache clang" CLANG_TRIPLE=aarch64-linux-gnu-)
+          MAKE_ARGS=(O=out ARCH=arm64 LLVM=1 LLVM_IAS=1)
           scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
           make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee ../build-output/branding-config.log
           cp out/.config ../build-output/kernel.config
@@ -186,13 +184,13 @@ jobs:
           fi
           date -u +%Y-%m-%dT%H:%M:%SZ > ../build-output/build-timestamp.txt
           cat > ../build-output/build-command.txt <<'EOF'
-          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- rosemary_defconfig
-          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) Image.gz-dtb
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 rosemary_defconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
           # baseline built and verified first; then:
           scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
-          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) Image.gz-dtb
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
           EOF
           sha256sum \
             ../build-output/Image \
@@ -202,6 +200,39 @@ jobs:
             ../build-output/dtbs/rosemary.dtb \
             ../build-output/kernel.config \
             ../build-output/System.map | tee ../build-output/build-output-sha256.txt
+
+      - name: Report build failure diagnostics as workflow annotations
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          candidates = [
+              Path("build-output/baseline-build.log"),
+              Path("build-output/baseline-config.log"),
+              Path("build-output/branding-config.log"),
+              Path("build-output/build.log"),
+          ]
+          def emit(msg):
+              msg = str(msg).replace("%", "%25").replace("\r", "").replace("\n", " ")[:900]
+              print(f"::error::{msg}")
+
+          found = False
+          for path in candidates:
+              if not path.is_file() or path.stat().st_size == 0:
+                  continue
+              lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+              hits = [l for l in lines if re.search(r"(fatal error:|error:|undefined reference|No rule to make target|No such file or directory|collect2:|ld\.lld: error|clang: error|make.*\*\*\*)", l)]
+              selected = hits[-10:] if hits else lines[-10:]
+              emit(f"{path.name}: failure excerpt ({len(lines)} lines total)")
+              for l in selected:
+                  emit(f"{path.name}: {l.strip()}")
+              found = True
+
+          if not found:
+              emit("Build failed before a log file was written; inspect the failed step.")
+          PY
 
       - name: Upload build outputs and diagnostics
         if: always()
@@ -265,7 +296,7 @@ jobs:
             --kernel-version "$(cat "$build_dir/kernel.version")" \
             --defconfig "arch/arm64/configs/rosemary_defconfig" \
             --compiler "$(cat "$build_dir/compiler-version.txt")" \
-            --cross-compile "aarch64-linux-gnu-" \
+            --cross-compile "LLVM=1 LLVM_IAS=1 (clang --target=aarch64-linux-gnu via scripts/Makefile.clang)" \
             --toolchain-details "$(tr '\n' ';' < "$build_dir/toolchain-info.txt")" \
             --build-command "$(tr '\n' ';' < "$build_dir/build-command.txt")" \
             --build-timestamp "$(cat "$build_dir/build-timestamp.txt")" \
@@ -303,6 +334,26 @@ jobs:
             package.log
           if-no-files-found: error
           retention-days: 30
+
+      - name: Report package failure diagnostics as workflow annotations
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("package.log")
+          def emit(msg):
+              msg = str(msg).replace("%", "%25").replace("\r", "").replace("\n", " ")[:900]
+              print(f"::error::{msg}")
+          if path.is_file() and path.stat().st_size > 0:
+              lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+              hits = [l for l in lines if re.search(r"(ERROR:|error:|failed|mismatch|missing)", l, re.I)]
+              for l in (hits[-10:] if hits else lines[-10:]):
+                  emit(l.strip())
+          else:
+              emit("Package job failed before package.log was written; inspect the failed step.")
+          PY
 
       - name: Upload package job log even on failure
         if: always()
