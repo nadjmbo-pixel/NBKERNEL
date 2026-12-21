@@ -10,6 +10,7 @@ FETCH_KSU="$ROOT/packaging/scripts/fetch-kernelsu.sh"
 INTEGRATE_KSU="$ROOT/packaging/scripts/integrate-kernelsu.py"
 CONFIG_FRAGMENT="$ROOT/packaging/configs/rosemary-android.config"
 MTK_PATCH="$ROOT/packaging/patches/0001-mtk-weak-stub-export-guards.patch"
+LINKAGE_PATCH="$ROOT/packaging/patches/0002-fix-static-exported-mtk-charger-eem-symbols.patch"
 OVERLAY="$ROOT/packaging/anykernel"
 AK3_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
 AK3_TARBALL_SHA="792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2"
@@ -67,6 +68,22 @@ expect_ok "MTK weak-export guard patch present with reviewed guards" bash -c '
     grep -Fq -- "$tok" "$1" || exit 1
   done
 ' _ "$MTK_PATCH"
+expect_ok "static-export linkage patch drops static from all 43 exported definitions" bash -c '
+  test -s "$1" || exit 1
+  test "$(grep -c "^-static " "$1")" = "43" || exit 1
+  test "$(grep -c "^+static " "$1")" = "0" || exit 1
+  for tok in \
+    "+int bq2597x_enable_charge(struct bq2597x *bq, bool enable)" \
+    "+int bq2597x_enable_batovp_alarm(struct bq2597x *bq, bool enable)" \
+    "+int bq2597x_enable_batocp_alarm(struct bq2597x *bq, bool enable)" \
+    "+int bq2597x_set_wdt(struct bq2597x *bq, int ms)" \
+    "+int sc8551_set_charge_mode(struct bq2597x *bq, int mode)" \
+    "+void bq2597x_dump_reg(struct bq2597x *bq)" \
+    "+void mt_ptp_lock(unsigned long *flags)" \
+    "+void mt_ptp_unlock(unsigned long *flags)"; do
+    grep -Fq -- "$tok" "$1" || exit 1
+  done
+' _ "$LINKAGE_PATCH"
 
 echo "== AnyKernel3 / preflight install-flow tests (mock device, no writes) =="
 AKHOME="$TMP/akhome"

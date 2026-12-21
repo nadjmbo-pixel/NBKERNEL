@@ -199,18 +199,24 @@ jobs:
             echo "baseline_release=$(cat out/include/config/kernel.release)"
           } | tee ../build-output/baseline-checksums.txt
 
-      - name: Apply reviewed MTK weak-export fix and integrate pinned official KernelSU hooks after clean baseline
+      - name: Apply reviewed MTK export/linkage patches and integrate pinned official KernelSU hooks after clean baseline
         run: |
           set -Eeuo pipefail
-          patch_file="$GITHUB_WORKSPACE/packaging/patches/0001-mtk-weak-stub-export-guards.patch"
-          test -s "$patch_file"
-          {
-            echo "patch_file=packaging/patches/0001-mtk-weak-stub-export-guards.patch"
-            echo "patch_sha256=$(sha256sum "$patch_file" | awk '{print $1}')"
-            git -C kernel apply --check "$patch_file"
-            git -C kernel apply "$patch_file"
-            git -C kernel diff -- drivers/misc/mediatek/mtk_stubs.c
-          } 2>&1 | tee build-output/mtk-export-guard.log
+          : > build-output/mtk-export-guard.log
+          for patch_file in "$GITHUB_WORKSPACE"/packaging/patches/*.patch; do
+            test -s "$patch_file"
+            {
+              echo "patch_file=packaging/patches/${patch_file##*/}"
+              echo "patch_sha256=$(sha256sum "$patch_file" | awk '{print $1}')"
+              git -C kernel apply --check "$patch_file"
+              git -C kernel apply "$patch_file"
+            } 2>&1 | tee -a build-output/mtk-export-guard.log
+          done
+          git -C kernel diff --stat -- drivers/misc/mediatek/mtk_stubs.c drivers/power/supply/ti/bq2597x_charger.c drivers/misc/mediatek/base/power/eem_v2/mt6785/mtk_eem.c \
+            2>&1 | tee -a build-output/mtk-export-guard.log
+          git -C kernel diff --check 2>&1 | tee -a build-output/mtk-export-guard.log
+          git -C kernel diff -- drivers/misc/mediatek/mtk_stubs.c drivers/power/supply/ti/bq2597x_charger.c drivers/misc/mediatek/base/power/eem_v2/mt6785/mtk_eem.c \
+            2>&1 | tee -a build-output/mtk-export-guard.log
           python3 packaging/scripts/integrate-kernelsu.py \
             --kernel-dir kernel --ksu-dir "$GITHUB_WORKSPACE/KernelSU" 2>&1 | tee build-output/kernelsu-integrate.log
           # Re-run in check-only mode to prove deterministic idempotence.
@@ -322,6 +328,7 @@ jobs:
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
           # baseline built and verified first; then:
           git -C kernel apply packaging/patches/0001-mtk-weak-stub-export-guards.patch
+          git -C kernel apply packaging/patches/0002-fix-static-exported-mtk-charger-eem-symbols.patch
           python3 packaging/scripts/integrate-kernelsu.py --kernel-dir kernel --ksu-dir KernelSU
           scripts/kconfig/merge_config.sh -m -O out out/.config ../packaging/configs/rosemary-android.config
           scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
