@@ -49,3 +49,9 @@ Validate image/DTB outputs and config. Check module ABI and symbols where releva
 
 ## First task
 Inspect current repository and pinned upstream metadata. Verify the candidate 5.10 legacy branch contains expected rosemary config and MT6785 support. Produce an audit report before driver migration. Do not bulk-copy files.
+
+
+## Additional audit of Youffx/Youffx
+The upstream gki2 workflow is archived for reference at upstream-reference/Youffx-gki2-reference.yml.txt and must not be enabled as-is: it creates flash ZIPs/releases and Telegram notifications. The active NBKERNEL workflow must remain build-only.
+
+Do not import the upstream 5_10.yml: it force-pushes repository history using a personal access token and is not a build workflow. Do not apply sukisu 4.19 patches to Linux 5.10. Do not use Cloud ROM flashing/partition instructions as kernel build steps. See SOURCES.md for the full audit and reasons for excluded tooling.
