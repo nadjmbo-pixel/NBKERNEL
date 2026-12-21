@@ -165,7 +165,8 @@ jobs:
           set -Eeuo pipefail
           test ! -e "$GITHUB_WORKSPACE/KernelSU"
           bash packaging/scripts/fetch-kernelsu.sh "$GITHUB_WORKSPACE/KernelSU" 2>&1 | tee build-output/kernelsu-fetch.log
-          python3 packaging/scripts/integrate-kernelsu.py             --ksu-dir "$GITHUB_WORKSPACE/KernelSU" --validate-ksu-only 2>&1 | tee -a build-output/kernelsu-fetch.log
+          python3 packaging/scripts/integrate-kernelsu.py \
+            --ksu-dir "$GITHUB_WORKSPACE/KernelSU" --validate-ksu-only 2>&1 | tee -a build-output/kernelsu-fetch.log
 
       - name: Build unmodified pinned baseline before branding
         run: |
@@ -201,9 +202,11 @@ jobs:
       - name: Integrate pinned official KernelSU hooks after clean baseline
         run: |
           set -Eeuo pipefail
-          python3 packaging/scripts/integrate-kernelsu.py             --kernel-dir kernel --ksu-dir "$GITHUB_WORKSPACE/KernelSU" 2>&1 | tee build-output/kernelsu-integrate.log
+          python3 packaging/scripts/integrate-kernelsu.py \
+            --kernel-dir kernel --ksu-dir "$GITHUB_WORKSPACE/KernelSU" 2>&1 | tee build-output/kernelsu-integrate.log
           # Re-run in check-only mode to prove deterministic idempotence.
-          python3 packaging/scripts/integrate-kernelsu.py             --kernel-dir kernel --ksu-dir "$GITHUB_WORKSPACE/KernelSU" --check-only 2>&1 | tee -a build-output/kernelsu-integrate.log
+          python3 packaging/scripts/integrate-kernelsu.py \
+            --kernel-dir kernel --ksu-dir "$GITHUB_WORKSPACE/KernelSU" --check-only 2>&1 | tee -a build-output/kernelsu-integrate.log
           test -L kernel/drivers/kernelsu
           test "$(grep -c '^obj-\$(CONFIG_KSU) += kernelsu/$' kernel/drivers/Makefile)" = "1"
           test "$(grep -c '^source "drivers/kernelsu/Kconfig"$' kernel/drivers/Kconfig)" = "1"
@@ -331,44 +334,49 @@ jobs:
           from pathlib import Path
           import re
 
-          candidates = [
-              Path("build-output/baseline-build.log"),
-              Path("build-output/baseline-config.log"),
-              Path("build-output/config-merge.log"),
-              Path("build-output/branding-config.log"),
-              Path("build-output/config-validation.log"),
-              Path("build-output/kernelsu-fetch.log"),
-              Path("build-output/kernelsu-integrate.log"),
-              Path("build-output/build.log"),
-          ]
           def emit(msg):
-              msg = str(msg).replace("%", "%25").replace("\r", "").replace("\n", " ")[:900]
+              msg = str(msg).replace("%", "%25").replace("\r", "").replace("\n", " | ")[:1900]
               print(f"::error::{msg}")
 
-          for rel in (
-              "build-output/baseline.kernel.release",
-              "build-output/kernel.release",
-              "build-output/image-version.txt",
-              "build-output/payload-comparison.txt",
-          ):
-              rp = Path(rel)
+          out = Path("build-output")
+          baseline_ok = (out / "baseline-checksums.txt").is_file() and (out / "baseline.kernel.release").is_file()
+          for rel in ("baseline.kernel.release", "kernel.release", "image-version.txt", "payload-comparison.txt", "branding-config.log", "config-validation.log"):
+              rp = out / rel
               if rp.is_file() and rp.stat().st_size > 0:
-                  emit(f"{rp.name}={rp.read_text(encoding='utf-8', errors='replace').strip()[:400]}")
+                  lines = rp.read_text(encoding="utf-8", errors="replace").splitlines()
+                  if rel in ("baseline.kernel.release", "kernel.release", "image-version.txt", "payload-comparison.txt"):
+                      emit(f"{rel}={lines[0][:300]}")
+                  elif rel == "config-validation.log":
+                      emit("config-validation.log: " + " | ".join(lines[-12:]))
+                  elif "error" in "\n".join(lines).lower() or "warning" in "\n".join(lines).lower():
+                      emit("branding-config.log: " + " | ".join(lines[-6:]))
 
-          found = False
-          for path in candidates:
+          def report(name, hit_re, tail_n, label):
+              path = out / name
               if not path.is_file() or path.stat().st_size == 0:
-                  continue
+                  return
               lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-              hits = [l for l in lines if re.search(r"(fatal error:|error:|CONFIG ERROR|ERROR:|undefined reference|No rule to make target|No such file or directory|collect2:|ld\.lld: error|clang: error|make.*\*\*\*|Traceback|mismatch|invalid)", l)]
-              selected = hits[-6:] if hits else lines[-4:]
-              emit(f"{path.name}: failure excerpt ({len(lines)} lines total)")
-              for l in selected:
-                  emit(f"{path.name}: {l.strip()}")
-              found = True
+              hits = [i for i, l in enumerate(lines) if re.search(hit_re, l, re.I)]
+              if hits:
+                  sel = []
+                  seen = set()
+                  for i in hits[-8:]:
+                      for j in (i - 1, i):
+                          if 0 <= j < len(lines) and j not in seen and lines[j].strip():
+                              seen.add(j)
+                              sel.append(f"{j+1}: {lines[j].strip()[:260]}")
+                  emit(f"{label} ({len(lines)} lines): " + " || ".join(sel))
+              else:
+                  emit(f"{label} tail ({len(lines)} lines): " + " | ".join(lines[-tail_n:]))
 
-          if not found:
-              emit("Build failed before a log file was written; inspect the failed step.")
+          if not baseline_ok:
+              report("baseline-config.log", r"error|warning|not found|no rule", 6, "baseline-config.log")
+              report("baseline-build.log", r"fatal error:|error:|undefined reference|No rule to make target|collect2:|ld\.lld: error|clang: error|make.*\*\*\*", 8, "baseline-build.log")
+          report("config-merge.log", r"Value requested|Actual value|not in final|error|mismatch", 8, "config-merge.log")
+          report("kernelsu-fetch.log", r"error|ERROR|mismatch|invalid", 8, "kernelsu-fetch.log")
+          report("kernelsu-integrate.log", r"error|ERROR|mismatch|invalid|Traceback", 8, "kernelsu-integrate.log")
+          report("branding-config.log", r"error|ERROR|warning", 8, "branding-config.log")
+          report("build.log", r"fatal error:|error:|Error:|undefined reference|No rule to make target|collect2:|ld\.lld: error|clang: error|make.*\*\*\*|modpost: ERROR|ERROR: modpost", 8, "build.log")
           PY
 
       - name: Upload build outputs and diagnostics
