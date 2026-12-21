@@ -21,7 +21,7 @@ Port and validate a genuine Linux 5.10 kernel for Xiaomi Redmi Note 10S (rosemar
 7. Never commit secrets, signing keys, proprietary vendor blobs, or private device data.
 8. Keep changes small, documented, and reversible. Use separate commits.
 9. Do not silently change project name, owner, or default branch.
-10. Keep CI build-only. Do not create flashable installers or perform device operations.
+10. CI may build the kernel and produce a device-specific recovery-flashable ZIP as a downloadable artifact only when every gate in FLASHABLE_ZIP_RUNBOOK.md passes. Never flash or modify a phone, auto-publish a Release, or send automatic Telegram messages.
 
 ## Candidate sources
 - Primary MT6785 Linux 5.10: https://github.com/Youffx/android_kernel_xiaomi_mt6785_5.10
@@ -52,6 +52,15 @@ Inspect current repository and pinned upstream metadata. Verify the candidate 5.
 
 
 ## Additional audit of Youffx/Youffx
-The upstream gki2 workflow is archived for reference at upstream-reference/Youffx-gki2-reference.yml.txt and must not be enabled as-is: it creates flash ZIPs/releases and Telegram notifications. The active NBKERNEL workflow must remain build-only.
+The upstream gki2 workflow is archived for reference at upstream-reference/Youffx-gki2-reference.yml.txt and must not be enabled as-is: it creates flash ZIPs/releases and Telegram notifications. NBKERNEL must build its own audited AnyKernel3 package under FLASHABLE_ZIP_RUNBOOK.md; CI may upload the validated recovery ZIP as an artifact but must not publish Releases or send Telegram messages automatically.
 
 Do not import the upstream 5_10.yml: it force-pushes repository history using a personal access token and is not a build workflow. Do not apply sukisu 4.19 patches to Linux 5.10. Do not use Cloud ROM flashing/partition instructions as kernel build steps. See SOURCES.md for the full audit and reasons for excluded tooling.
+
+
+## Flashable recovery package
+
+Read FLASHABLE_ZIP_RUNBOOK.md completely before implementing packaging. The intended primary install package is a device-checked AnyKernel3 recovery ZIP, built from the exact successful rosemary kernel build. Generate it only after the actual boot-image format, partition target, slot behavior, and recovery compatibility are evidenced. If those facts are unknown, block ZIP generation rather than guessing.
+
+Do not call an AnyKernel3 recovery ZIP a Magisk module or KernelSU module. Treat Magisk's module installer, KernelSU's LKM flow, and replacing a device kernel image as distinct mechanisms. Provide raw Image and a documented image-patching route only when the exact matching firmware image and supported procedure are verified.
+
+Brand the installer with maintainer nbnadjm. The Telegram channel URL is not configured; use the optional public NBKERNEL_TELEGRAM_CHANNEL build variable and omit the line when unset. Never invent a channel or use a bot username as a channel without maintainer confirmation.
