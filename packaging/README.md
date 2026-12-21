@@ -1,5 +1,8 @@
 # NBKERNEL packaging
 
+> **Current compatibility phase:** overlay now includes `nbk-backup.sh` (mandatory verified boot backup after dump_boot and before write_boot), `packaging/configs/rosemary-android.config` is merged/validated in CI, and official KernelSU v3.3.2 is fetched/integrated and build-verified. Current installer/docs: `docs/FLASHING_GUIDE.md`, `docs/BACKUP_AND_RESTORE.md`, `docs/KERNELSU_INTEGRATION.md`. Status: **COMPILED — NOT DEVICE VALIDATED**.
+
+
 This directory implements the host-side packaging, validation, and installer
 customization for the experimental Xiaomi Redmi Note 10S (`rosemary`) /
 MediaTek MT6785 / Linux 5.10 recovery ZIP. Nothing here flashes, reboots, or

@@ -1,5 +1,8 @@
 # NBKERNEL 5.10 build, packaging, and validation record
 
+> **Historical phase notice:** Evidence below is from the earlier build (run 50836331748, before Android-compat config/KernelSU/boot backup). Current pipeline/run results are in `docs/BUILD_VALIDATION.md` and `docs/CHAT_REPORT.md`. Current status remains **COMPILED — NOT DEVICE VALIDATED**.
+
+
 Updated: 2026-12-21
 
 ## Truthful status vocabulary

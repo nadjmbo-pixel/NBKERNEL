@@ -1,5 +1,8 @@
 # NBKERNEL AnyKernel3 customization
 
+> **Current compatibility phase:** overlay now includes `nbk-backup.sh` (mandatory verified boot backup after dump_boot and before write_boot), `packaging/configs/rosemary-android.config` is merged/validated in CI, and official KernelSU v3.3.2 is fetched/integrated and build-verified. Current installer/docs: `docs/FLASHING_GUIDE.md`, `docs/BACKUP_AND_RESTORE.md`, `docs/KERNELSU_INTEGRATION.md`. Status: **COMPILED — NOT DEVICE VALIDATED**.
+
+
 This directory contains NBKERNEL-owned overlay files for the recovery installer.
 The upstream AnyKernel3 template itself is **not** committed here; CI downloads
 the exact pinned upstream tarball, verifies its SHA-256, and copies the required

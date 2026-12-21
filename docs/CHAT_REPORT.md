@@ -313,3 +313,80 @@ make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 - العلامة التجارية: [`packaging/BRANDING.md`](../packaging/BRANDING.md)
 
 لتحميل المخرجات: افتح صفحة التشغيل الناجح ثم قسم **Artifacts** وحمّل `NBKERNEL-rosemary-5.10-recovery-4` (قد يتطلب تسجيل الدخول إلى GitHub). بعد التحميل تحقق دائمًا من `SHA256SUMS` و`BUILD_INFO.txt` قبل أي استخدام مستقبلي.
+
+---
+
+## 10. جولة التوافق مع Android ودمج KernelSU والنسخ الاحتياطي (المرحلة الحالية)
+
+الحالة الحقيقية للإصدار: **COMPILED — NOT DEVICE VALIDATED**. لم يتم فلاش الهاتف ولم تُجرَ أي عملية reboot/fastboot/sideload/partition write من الوكيل أو CI. اختبار الإقلاع والعتاد وAndroid 17 وKernelSU runtime ووحدات vendor والنسخ الاحتياطي/الاستعادة على الهاتف الحقيقي كلها **NOT TESTED**.
+
+### 10.1 عيوب البناء السابق وما تم إصلاحه
+
+1. **إعداد 5.10 كان معطّلًا لعناصر Android الأساسية:** Binder/BinderFS/ashmem/TMPFS/EXT4/fscrypt/fsverity/modules/kprobes/quota/FUSE/overlay/PSI/CGROUP_FREEZER/CGROUP_BPF/netfilter/crypto كانت `n` أو غائبة في الإعداد الفعلي السابق. تمت إضافة `packaging/configs/rosemary-android.config` (97 رمز CONFIG تم التحقق من وجود كل رمز في شجرة Kconfig المثبتة) ودمجه بعد البناء المرجعي النظيف ثم `olddefconfig` ثم التحقق البرمجي من الإعداد الفعلي.
+2. **KernelSU لم يكن مدمجًا:** شجرة 5.10 المثبتة لا تحتوي KernelSU. تمت إضافة سكربتات fetch/integrate الرسمية المثبتة على `tiann/KernelSU` tag `v3.3.2` commit `fdd2012b811825045f757d6dc502707558f140f7` مع كامل التاريخ (2767 commit → إصدار 32767)، والتحقق من tarball وتراخيص الملفات، وتطبيق خطافات `setup.sh` بشكل idempotent، وتفعيل preinit عبر `HEADERS_INSTALL=y`، والتحقق من ظهور سطور البناء والرموز والسلاسل في `Image` و`System.map`.
+3. **لا نسخ احتياطي قابل للاستعادة في المثبّت:** كان المثبّت يذكر صراحة أنه لا ينسخ boot احتياطيًا. تمت إضافة `nbk-backup.sh`: يختار/يتحقق من مجلد دائم قابل للكتابة قبل `dump_boot`، ينسخ `$BOOTIMG` بعد `dump_boot` وقبل `write_boot`، يتحقق من الحجم وSHA-256 ويكتب `.img` و`.sha256` و`.txt`، ويتوقف fail-closed قبل أي كتابة عند أي فشل.
+4. **تحليل boot/DTB/DTBO ناقص سابقًا:** تم تحليل ملفات ROM التي وفرها المالك محليًا دون إضافتها للمستودع، وتبيّن أن `boot.img` المزوّد هو W4xOne TWRP/hybrid recovery-as-boot وليس بالضرورة stock HyperOS نظيفًا؛ وتم توثيق ذلك في `docs/BOOT_IMAGE_ANALYSIS.md` و`docs/DEVICE_TREE_AUDIT.md`.
+5. **الاختبارات والتوثيق:** أضيفت اختبارات host للنسخ الاحتياطي والإعداد وKernelSU وboot v2/DTBO/FDT (المجموع 85 اختبارًا)، وأضيفت كل ملفات §13 المطلوبة وحدّثت README/SOURCES/manifest.
+
+### 10.2 إعدادات Android التي تغيرت وسببها
+
+- **IPC/ذاكرة مشتركة:** `ANDROID_BINDER_IPC=y`, `ANDROID_BINDERFS=y`, `ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"`, `ASHMEM=y`, `TMPFS=y` — مطابقة لإعداد stock 4.19 وramdisk/vintf المزوّد.
+- **ملفات/تشفير/تحقق:** EXT4 (+ext2/ACL/security)، FS_ENCRYPTION + INLINE_CRYPT (5.10 لا يحتوي رموز `EXT4_FS_ENCRYPTION`/`F2FS_FS_ENCRYPTION`/`F2FS_FS_VERITY`)، FS_VERITY + BUILTIN_SIGNATURES، FUSE_FS، OVERLAY_FS، QUOTA/QFMT_V2/TREE/NETLINK — مبنية على fstab.mt6785 واستخدام Android للـ metadata/data وdm-verity.
+- **أقسام ديناميكية/verity:** MD، BLK_DEV_DM، DM_VERITY/FEC، DM_CRYPT، DM_DEFAULT_KEY، DM_SNAPSHOT، DM_UEVENT — مطابقة لـ super/logical partitions وverified boot في المصدر.
+- **وحدات/kprobes/رموز:** MODULES، MODULE_UNLOAD، MODVERSIONS، MODULE_SRCVERSION_ALL، KPROBES، KPROBE_EVENTS، KALLSYMS_ALL + DEBUG_KERNEL، HEADERS_INSTALL — مطلوبة لـ KernelSU (`KSU` يعتمد على `KPROBES && EXT4_FS`) ومطابقة لـ stock 4.19؛ `HEADERS_INSTALL` يجعل Kbuild يبني preinit runner.
+- **عمليات/شبكة/تشفير:** PSI، CGROUP_FREEZER، CGROUP_BPF، PM_WAKELOCKS (limit 100/GC)، UNIX/PACKET/BRIDGE/XFRM/ESP/NET_KEY/VETH/TUN/NET_SCHED/NET_CLS_ACT، NF_CONNTRACK/NETFILTER_XTABLES/NF_NAT/IP(v4/v6) tables + common XT matches، AES/XTS/CTS/CBC/ECB/CTR/HMAC/SHA512 + ARM64 AES CE، BLK_DEV_LOOP، ودوال USB gadget الموجودة في stock.
+- **KernelSU:** `CONFIG_KSU=y`، مع `KSU_DEBUG`/`KSU_DISABLE_MANAGER`/`KSU_DISABLE_POLICY` غير مفعّلة (default n)، ومدير الحزمة الافتراضي `me.weishu.kernelsu`.
+- **متروك عن قصد:** `CPU_IDLE=n` لأن stock استخدم `ARM_MTK_CPUIDLE` غير الموجود في 5.10، وربط MTK LPM/PSCI idle غير مختبر؛ كما بقيت `DEVTMPFS`/`SECURITYFS`/`SECURITY_PATH`/`NF_TABLES`/`MODULE_SIG` مثل stock، واحتُفظ بإضافات baseline مثل USER_NS/CGROUP_DEVICE/CGROUP_PIDS/IPC_NS.
+
+### 10.3 دمج KernelSU وأدلة التحقق
+
+- المصدر الرسمي فقط: `https://github.com/tiann/KernelSU`، tag `v3.3.2`، commit `fdd2012b811825045f757d6dc502707558f140f7`، عدد commits 2767 → نسخة `32767`.
+- SHA-256 المثبتة: tarball `c0353b8e77ac24b80dc8cc6ef2c6f3210b3b753d25dd54a769ffd27650578a05`؛ `LICENSE` `3972dc97...`؛ `kernel/LICENSE` (GPL-3.0) `8177f975...`؛ Kconfig/Kbuild/setup.sh/Makefile موثقة في `docs/KERNELSU_INTEGRATION.md` و`SOURCES.md`.
+- الدمج عبر `fetch-kernelsu.sh` (استنساخ بتاريخ كامل + تحقق tag/commit/hashes/tarball) ثم `integrate-kernelsu.py` الذي يتحقق من hashes ملفات `drivers/Makefile` و`drivers/Kconfig` الأصلية، ينشئ symlink `drivers/kernelsu` إلى `KernelSU/kernel`، يضيف سطر `obj-$(CONFIG_KSU) += kernelsu/` وسطر `source "drivers/kernelsu/Kconfig"`، ويعاد تشغيله بـ `--check-only` لإثبات idempotence.
+- أدلة CI: وجود `-- KernelSU version: 32767` و`-- KernelSU: Git repo detected at` و`-- KernelSU Manager package name: me.weishu.kernelsu`، غياب تحذير `KSU_GIT_VERSION not defined` و`preinit disabled`، وجود `out/usr/include/linux/unistd.h` و`out/drivers/kernelsu/preinit/runner.elf`، رموز `kernelsu_init*`/`ksu_*` في `System.map`، وسلاسل `welcome to KernelSU version` و`me.weishu.kernelsu` في `Image`، وتسجيل كل ذلك في `kernelsu-build-evidence.txt` و`BUILD_INFO.txt`.
+
+### 10.4 مصادر DTB/DTBO وتحليل boot image
+
+- ROM المطابق المزوّد: `HyperOS_Rosemary_OS4.0.8.XBNMIXM.D02_hybrid_Recovery.zip` (تحليل محلي فقط، لا توجد blobs في المستودع).
+- `boot.img` (67,108,864 بايت، SHA-256 `db3bae0657adb85edabf517e77ed586b3839d889ee45997260ab9bc9d288c65f`): boot header v2، page 2048، header_size 1660، cmdline `bootopt=64S3,32N2,64N2 buildvariant=userdebug`؛ لكنه W4xOne TWRP/hybrid recovery-as-boot (`4.19.325-hyperkernel_01820261209`)، وليس إثباتًا لنسخة stock نظيفة.
+- قسم kernel: gzip يفك إلى ARM64 Image + FDT[0] أساسي (168,385 بايت، SHA-256 `14927626...`) + FDT[1] overlay (50,448 بايت، SHA-256 `278566f9...`). قسم dtb في الهيدر (168,449 بايت) هو جدول DTBO big-endian يحتوي FDT[0].
+- `dtbo.img` (8,388,608 بايت، SHA-256 `557087d0...`): جدول DTBO يحتوي FDT بحجم 50,448 وبصمة `278566f972847449c1db20d01270c5c80c7521885f8a3beaea23a29bb3c90b44` — مطابق تمامًا لـ `rosemary.dtb` المبني من 5.10.
+- `mt6785.dtb` المبني من 5.10 (169,964 بايت، SHA-256 `ff35bf31...`) يختلف عن FDT[0] في stock boot؛ و5.10 لا يحتوي رموز Kconfig `BUILD_ARM64_APPENDED_DTB_IMAGE`، لذلك `Image.gz-dtb` المبني لا يحتوي DTBs مضافة (مطابق لـ `Image.gz`). المثبّت يحافظ على ramdisk وقسم dtb الموجود في boot ولا يرسل أي payload لـ dtbo/vbmeta/DLKM. مسار اختيار DTB على العتاد غير مثبت و**NOT TESTED**.
+- تحليل بنيوي آلي: `package.py validate-boot` يتحقق من boot v2/DTBO/FDT/kernel gzip؛ اختبارات host تغطي حالات ناجحة وفاشلة، وCI يبني fixture boot v2+DTBO من `rosemary.dtb` وpayload الحقيقيين ويتحقق منه هيكليًا فقط.
+
+### 10.5 حالة تعريفات كل مكوّن عتادي
+
+التعريفات الموجودة في شجرة 5.10 المحفوظة (MTK platform mt6785، display/touch/camera/audio/GPU/modem/connectivity/USB/UFS/battery/thermal/sensors) لم تُحذف. الحالة الواقعية لكل مكوّن (شاشة، لمس، كاميرا، صوت، GPU/Mali، مودم، Wi-Fi/BT، USB، تخزين، حساسات، شحن، بطارية، حرارة، suspend/CPU idle) هي **NOT TESTED** على الهاتف. وحدات vendor في `/vendor/lib/modules` المأخوذة من صورة vendor EROFS لها vermagic `4.19.191-perf-g83a4fd2b1ed4`؛ تفعيل MODULES/MODVERSIONS لا يجعلها متوافقة ABI مع 5.10، وتحميلها **NOT TESTED** وغير مفترض. التفاصيل في `docs/HARDWARE_SUPPORT.md`.
+
+### 10.6 الاختبارات PASS وFAIL وNOT TESTED
+
+- **PASS (host/CI):** 85 اختبار host (منها fail-closed للأجهزة/الـ slots/التخطيط/الـ payload، ترتيب النسخ الاحتياطي بعد dump_boot وقبل write_boot، فشل النسخ الاحتياطي قبل الكتابة، تحقق الإعداد الفعلي، تحقق مصدر KernelSU ورفض commit غير مثبت، رفض شجرة kernel غير مطابقة، تحليل boot v2/DTBO/FDT، ZIP/checksum/tamper)؛ بناء baseline `5.10.214-Genesis` ثم `5.10.214-NBKERNEL` مع KernelSU والإعداد الجديد؛ تحقق الإعداد الفعلي والرموز والـ DTB/DTBO/image وZIP.
+- **FAIL:** لا يوجد فشل متبقٍ في آخر تشغيل ناجح (تُحدَّث النتائج النهائية أدناه بعد اكتمال التشغيل الحالي).
+- **NOT TESTED:** الإقلاع الفعلي، Android 17 userspace/Binder/ashmem/F2FS/fscrypt/dm-verity، كل العتاد، KernelSU manager/root runtime، تحميل وحدات vendor 4.19، إعادة التعبئة الفعلية بـ magiskboot على الهاتف، والنسخ الاحتياطي/الاستعادة الحقيقيين.
+
+### 10.7 معلومات ما زالت مطلوبة من المالك
+
+- صورة stock boot نظيفة ومطابقة تمامًا لإصدار ROM/الـ slot إن أراد يقين rollback أكبر (المزوّد حاليًا TWRP/hybrid).
+- نتيجة اختبار إقلاع حقيقية مع سجل `dmesg`/`logcat` إن نجح أو إشارة فشل إن لم يقلع.
+- اختبار مدير KernelSU الرسمي المناسب v3.3.2 يدويًا على الهاتف (التطبيق غير مرفق في ZIP).
+- أي سجلات عن فشل العتاد/الوحدات/الصوت/الكاميرا/Wi-Fi لتوجيه الإصلاحات اللاحقة.
+- موافقة صريحة قبل أي محاولة تفليش/اختبار على الهاتف؛ الوكيل لا يفلش الهاتف.
+
+### 10.8 Commits والتشغيل الحالي
+
+- الفرع: `opencode/rosemary-5.10-work` (بدون force-push أو دمج إلى main).
+- commit التنفيذ الرئيسي: `2ae3b96` (`feat: integrate KernelSU, Android config, boot backup and CI validation`).
+- commit التوثيق/المصادر النهائي: يُسجَّل بعد دفعه (يحتوي هذه الوثائق و`manifest/sources.json`).
+- تشغيل CI الحالي: `50860816108` — <https://github.com/nadjmbo-pixel/NBKERNEL/actions/runs/50860816108> (النتائج النهائية والـ artifacts تُضاف بعد اكتماله).
+
+### 10.9 النسخ الاحتياطي والاستعادة
+
+المثبّت يختار مجلد نسخ احتياطي دائم قابل للكتابة قبل `dump_boot` (مجلد الـ ZIP الدائم أو `/sdcard/NBKERNEL/backup` أو `/data/media/0/NBKERNEL/backup`؛ وإذا لم يتوفر يتوقف قبل أي كتابة). بعد `dump_boot` ينسخ `boot_a/boot_b-<UTC>-<pid>.img` ويتحقق من الحجم وSHA-256 ويكتب `.sha256` و`.txt`، ثم فقط يكتب الـ boot عبر AnyKernel3. الاستعادة تتم يدويًا من recovery/fastboot بكتابة الصورة الخام المتحقق منها إلى نفس partition للـ slot النشط فقط (`boot_a` أو `boot_b`)، بعد التحقق من checksum، مع عدم لمس dtbo/vbmeta/userdata. الخطوات والأوامر التحذيرية في `docs/BACKUP_AND_RESTORE.md`، والتجربة الحقيقية **NOT TESTED**.
+
+### 10.10 حالة الإصدار الحقيقية
+
+**COMPILED — NOT DEVICE VALIDATED**: نجاح CI يعني فقط أن البناء والتحقق الهيكلي/الاستضافة/الحزمة ناجحة. لا يوجد دليل إقلاع أو عتاد أو KernelSU runtime على هاتف rosemary، لذلك لا يجوز تسمية ZIP "READY TO FLASH" ولا إنشاء Release تلقائي.
+
+### 10.11 نتائج التشغيل النهائي (تُملأ بعد اكتمال CI)
+
+{{FINAL_CI_RESULTS}}

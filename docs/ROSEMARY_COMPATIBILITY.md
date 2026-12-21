@@ -1,5 +1,8 @@
 # Rosemary / MT6785 Linux 5.10 compatibility audit
 
+> **Historical phase notice:** This document reflects the earlier baseline audit before the Android compatibility/KernelSU/backup phase. The boot image was later supplied/analyzed and Binder/KernelSU/modules were later configured; see `docs/ANDROID_COMPATIBILITY.md`, `docs/KERNELSU_INTEGRATION.md`, `docs/BOOT_IMAGE_ANALYSIS.md`, `docs/BACKUP_AND_RESTORE.md`, and `docs/BUILD_VALIDATION.md` for current truth. Release status remains **COMPILED — NOT DEVICE VALIDATED**.
+
+
 Audit date: 2026-12-21
 Primary source: `Youffx/android_kernel_xiaomi_mt6785_5.10` branch `legacy`,
 pinned commit `2c84baa27eb6131c0314d4494f57980c12c0c5e8` (Linux `5.10.214`,

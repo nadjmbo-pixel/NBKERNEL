@@ -1,5 +1,8 @@
 # Installation, backup, and restore — NBKERNEL rosemary 5.10
 
+> **Historical phase notice:** The current installer now performs a mandatory verified raw boot backup before replacement and official KernelSU integration is compiled into the kernel image; the supplied matching-ROM boot image was analyzed (W4xOne TWRP/hybrid recovery-as-boot, not proven pristine stock). Use `docs/FLASHING_GUIDE.md` and `docs/BACKUP_AND_RESTORE.md` as current instructions. Never label any artifact READY TO FLASH; device status is **COMPILED — NOT DEVICE VALIDATED**.
+
+
 ## Read this first
 
 - **Status: experimental, NOT boot-tested on any phone.** Compilation and

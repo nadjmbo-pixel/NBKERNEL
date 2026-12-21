@@ -52,6 +52,39 @@
       "commit": "5f6de9f809b13816687e946b0ff67b236ba3b5a3",
       "role": "boot-layout-evidence-only",
       "license_review": "metadata inspected only; not redistributed"
+    },
+    {
+      "name": "official-kernelsu",
+      "url": "https://github.com/tiann/KernelSU.git",
+      "tag": "v3.3.2",
+      "commit": "fdd2012b811825045f757d6dc502707558f140f7",
+      "commit_count": 2767,
+      "ksu_version": 32767,
+      "tarball_url": "https://codeload.github.com/tiann/KernelSU/tar.gz/fdd2012b811825045f757d6dc502707558f140f7",
+      "tarball_sha256": "c0353b8e77ac24b80dc8cc6ef2c6f3210b3b753d25dd54a769ffd27650578a05",
+      "license": "GPL-3.0 (kernel/LICENSE); root LICENSE retained upstream",
+      "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "kernel_license_sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+      "role": "official-kernelsu-integrated-in-ci",
+      "fetch_script": "packaging/scripts/fetch-kernelsu.sh",
+      "integration_script": "packaging/scripts/integrate-kernelsu.py"
+    },
+    {
+      "name": "android-clang-r522817",
+      "url": "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86",
+      "ref": "refs/heads/main/clang-r522817.tar.gz",
+      "role": "pinned-build-toolchain-downloaded-in-ci",
+      "license_review": "Android prebuilt toolchain; archive sha256 recorded in CI toolchain-info"
+    },
+    {
+      "name": "rosemary-supplied-firmware-evidence",
+      "archive": "HyperOS_Rosemary_OS4.0.8.XBNMIXM.D02_hybrid_Recovery.zip",
+      "url": "https://pixeldrain.com/u/ehTLYPRF",
+      "role": "owner-supplied-read-only-evidence-not-committed",
+      "boot_img_sha256": "db3bae0657adb85edabf517e77ed586b3839d889ee45997260ab9bc9d288c65f",
+      "dtbo_img_sha256": "557087d0a6aa056cbc2e0283a06764dea71764298c5d763633b620efc5515c6e",
+      "notes": "boot.img is W4xOne TWRP/hybrid recovery-as-boot, not proven pristine stock HyperOS boot; vendor modules vermagic 4.19.191-perf-g83a4fd2b1ed4; no blobs committed",
+      "license_review": "proprietary owner firmware; not redistributed"
     }
   ],
   "policy": {
@@ -62,5 +95,14 @@
     "auto_release": false,
     "auto_telegram": false,
     "flashable_zip_artifact_only": true
+  },
+  "compatibility_phase": {
+    "config_fragment": "packaging/configs/rosemary-android.config",
+    "official_kernelsu": true,
+    "mandatory_boot_backup": true,
+    "backup_helper": "packaging/anykernel/nbk-backup.sh",
+    "release_status": "COMPILED — NOT DEVICE VALIDATED",
+    "device_tests": "NOT TESTED",
+    "not_ready_to_flash_label": true
   }
 }
