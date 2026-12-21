@@ -24,7 +24,7 @@ No alternative KernelSU fork, SukiSU, Magisk, or 4.19 SukiSU patch is used. `suk
 ## Reproducible integration
 
 1. `packaging/scripts/fetch-kernelsu.sh KernelSU` clones the official repository **with full history** at `$GITHUB_WORKSPACE/KernelSU` (a sibling of the kernel checkout, separate git root), checks out the pinned commit, verifies tag `v3.3.2`, commit count `2767`, pinned file SHA-256 values and the pinned codeload tarball SHA-256.
-2. After the clean baseline build succeeds, `packaging/scripts/integrate-kernelsu.py --kernel-dir kernel --ksu-dir KernelSU` verifies the kernel's pinned `drivers/Makefile` (`a60c5bed...`) and `drivers/Kconfig` (`05cfb764...`), verifies kernel and KernelSU are separate git roots, and applies the reviewed equivalent of upstream `kernel/setup.sh`:
+2. After the clean baseline build succeeds, CI applies the reviewed `packaging/patches/0001-mtk-weak-stub-export-guards.patch` (unrelated to KernelSU source; resolves duplicate MTK weak-export/`__crc_*` collisions under `CONFIG_MODVERSIONS=y`; see `docs/ANDROID_COMPATIBILITY.md`), then runs `packaging/scripts/integrate-kernelsu.py --kernel-dir kernel --ksu-dir KernelSU` to verify the kernel's pinned `drivers/Makefile` (`a60c5bed...`) and `drivers/Kconfig` (`05cfb764...`), verify kernel and KernelSU are separate git roots, and apply the reviewed equivalent of upstream `kernel/setup.sh`:
    - symlink `kernel/drivers/kernelsu` -> absolute `KernelSU/kernel`;
    - append `obj-$(CONFIG_KSU) += kernelsu/` to `kernel/drivers/Makefile`;
    - insert `source "drivers/kernelsu/Kconfig"` before the single `endmenu` in `kernel/drivers/Kconfig`.

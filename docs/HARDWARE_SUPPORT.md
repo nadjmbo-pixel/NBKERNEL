@@ -21,6 +21,7 @@ Status: **NOT DEVICE TESTED**. This file records configuration/driver evidence a
 | Display/GPU/touch/camera/audio/modem/Wi-Fi/BT/USB/sensors/charging/thermal | MTK in-tree drivers preserved; stock USB gadget functions enabled | **NOT TESTED** |
 | Loadable vendor modules | `MODULES`, `MODULE_UNLOAD`, `MODVERSIONS`, `MODULE_SRCVERSION_ALL` enabled to match stock 4.19; no `.ko` shipped in ZIP | **Not ABI-compatible by evidence**: 4.19.191 vermagic/CRCs vs 5.10.214; loading stock vendor modules is not assumed and is **NOT TESTED** |
 | DTB/DTBO | `rosemary.dtb` matches stock dtbo entry; `mt6785.dtb` differs from stock boot base FDT; payload has no appended DTBs | Boot DTB selection unproven; **NOT TESTED** |
+| MTK SCP / coprocessor | Legacy `CONFIG_MTK_TINYSYS_SCP_SUPPORT=y` retained; mainline `CONFIG_MTK_SCP` disabled (only mt8183/mt8192 and collides with legacy `scp_ipi_send` under `MODVERSIONS`); weak stub exports guarded by reviewed patch | Coprocessor/audio/video SCP runtime **NOT TESTED** |
 | KernelSU | Official v3.3.2 integrated and build-verified in CI | Runtime/manager **NOT TESTED** |
 
 ## Implications for owner testing

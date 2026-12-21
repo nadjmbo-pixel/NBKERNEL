@@ -322,11 +322,12 @@ make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 
 ### 10.1 عيوب البناء السابق وما تم إصلاحه
 
-1. **إعداد 5.10 كان معطّلًا لعناصر Android الأساسية:** Binder/BinderFS/ashmem/TMPFS/EXT4/fscrypt/fsverity/modules/kprobes/quota/FUSE/overlay/PSI/CGROUP_FREEZER/CGROUP_BPF/netfilter/crypto كانت `n` أو غائبة في الإعداد الفعلي السابق. تمت إضافة `packaging/configs/rosemary-android.config` (99 رمز CONFIG تم التحقق من وجود كل رمز في شجرة Kconfig المثبتة) ودمجه بعد البناء المرجعي النظيف ثم `olddefconfig` ثم التحقق البرمجي من الإعداد الفعلي.
+1. **إعداد 5.10 كان معطّلًا لعناصر Android الأساسية:** Binder/BinderFS/ashmem/TMPFS/EXT4/fscrypt/fsverity/modules/kprobes/quota/FUSE/overlay/PSI/CGROUP_FREEZER/CGROUP_BPF/netfilter/crypto كانت `n` أو غائبة في الإعداد الفعلي السابق. تمت إضافة `packaging/configs/rosemary-android.config` (101 تعيين `CONFIG_...` مفعّل + تعطيل صريح واحد `# CONFIG_MTK_SCP is not set`؛ 102 مدخل رمز إجمالًا، وكل رمز موجود في شجرة Kconfig المثبتة) ودمجه بعد البناء المرجعي النظيف ثم `olddefconfig` ثم التحقق البرمجي من الإعداد الفعلي.
 2. **KernelSU لم يكن مدمجًا:** شجرة 5.10 المثبتة لا تحتوي KernelSU. تمت إضافة سكربتات fetch/integrate الرسمية المثبتة على `tiann/KernelSU` tag `v3.3.2` commit `fdd2012b811825045f757d6dc502707558f140f7` مع كامل التاريخ (2767 commit → إصدار 32767)، والتحقق من tarball وتراخيص الملفات، وتطبيق خطافات `setup.sh` بشكل idempotent، وتفعيل preinit عبر `HEADERS_INSTALL=y`، والتحقق من ظهور سطور البناء والرموز والسلاسل في `Image` و`System.map`.
 3. **لا نسخ احتياطي قابل للاستعادة في المثبّت:** كان المثبّت يذكر صراحة أنه لا ينسخ boot احتياطيًا. تمت إضافة `nbk-backup.sh`: يختار/يتحقق من مجلد دائم قابل للكتابة قبل `dump_boot`، ينسخ `$BOOTIMG` بعد `dump_boot` وقبل `write_boot`، يتحقق من الحجم وSHA-256 ويكتب `.img` و`.sha256` و`.txt`، ويتوقف fail-closed قبل أي كتابة عند أي فشل.
 4. **تحليل boot/DTB/DTBO ناقص سابقًا:** تم تحليل ملفات ROM التي وفرها المالك محليًا دون إضافتها للمستودع، وتبيّن أن `boot.img` المزوّد هو W4xOne TWRP/hybrid recovery-as-boot وليس بالضرورة stock HyperOS نظيفًا؛ وتم توثيق ذلك في `docs/BOOT_IMAGE_ANALYSIS.md` و`docs/DEVICE_TREE_AUDIT.md`.
-5. **الاختبارات والتوثيق:** أضيفت اختبارات host للنسخ الاحتياطي والإعداد وKernelSU وboot v2/DTBO/FDT (المجموع 85 اختبارًا)، وأضيفت كل ملفات §13 المطلوبة وحدّثت README/SOURCES/manifest.
+5. **تعارض تصدير الرموز عند تفعيل MODVERSIONS:** فشل ربط `vmlinux.o` في التشغيل `50868711356` بسبب رموز `__crc_*` مكررة من `EXPORT_SYMBOL` ضعيف/حقيقي لنفس الرموز (`register_3way_semaphore_notifier`، `unregister_3way_semaphore_notifier`، `dmabuf_to_secure_handle`، `clk_buf_voter_ctrl_by_id`، و`scp_ipi_send`). تمت إضافة رقعة مراجَعة `packaging/patches/0001-mtk-weak-stub-export-guards.patch` لحماية الـ stubs الضعيفة في `mtk_stubs.c` عندما تكون التعريفات الحقيقية مبنية، وتعطيل `CONFIG_MTK_SCP` الرئيسي غير المدعوم لـ MT6785 مع الإبقاء على `CONFIG_MTK_TINYSYS_SCP_SUPPORT=y` القديم؛ وأضيف تحقق في `validate-config` واختبارات host للرقعة والإعداد.
+6. **الاختبارات والتوثيق:** أضيفت اختبارات host للنسخ الاحتياطي والإعداد وKernelSU وboot v2/DTBO/FDT ورقعة الرموز (المجموع 87 اختبارًا)، وأضيفت كل ملفات §13 المطلوبة وحدّثت README/SOURCES/manifest.
 
 ### 10.2 إعدادات Android التي تغيرت وسببها
 
@@ -336,6 +337,7 @@ make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 - **وحدات/kprobes/رموز:** MODULES، MODULE_UNLOAD، MODVERSIONS، MODULE_SRCVERSION_ALL، KPROBES، KPROBE_EVENTS، KALLSYMS_ALL + DEBUG_KERNEL، HEADERS_INSTALL — مطلوبة لـ KernelSU (`KSU` يعتمد على `KPROBES && EXT4_FS`) ومطابقة لـ stock 4.19؛ `HEADERS_INSTALL` يجعل Kbuild يبني preinit runner.
 - **عمليات/شبكة/تشفير:** PSI، CGROUP_FREEZER، CGROUP_BPF، PM_WAKELOCKS (limit 100/GC)، UNIX/PACKET/BRIDGE/XFRM/ESP/NET_KEY/VETH/TUN/NET_SCHED/NET_CLS_ACT، NF_CONNTRACK/NETFILTER_XTABLES/NF_NAT/IP(v4/v6) tables + common XT matches، AES/XTS/CTS/CBC/ECB/CTR/HMAC/SHA512 + ARM64 AES CE، BLK_DEV_LOOP، ودوال USB gadget الموجودة في stock.
 - **KernelSU:** `CONFIG_KSU=y`، مع `KSU_DEBUG`/`KSU_DISABLE_MANAGER`/`KSU_DISABLE_POLICY` غير مفعّلة (default n)، ومدير الحزمة الافتراضي `me.weishu.kernelsu`.
+- **تعارضات MTK مع MODVERSIONS:** `CONFIG_MTK_SCP` معطّل صراحة (`# CONFIG_MTK_SCP is not set`) لأن درايفر remoteproc الرئيسي يدعم mt8183/mt8192 فقط ويتعارض `scp_ipi_send` الضعيف مع `scp_wrapper_ipi.c` القديم؛ ويسقط معه تلقائيًا `CONFIG_RPMSG_MTK_SCP` و`CONFIG_VIDEO_MEDIATEK_VCODEC_SCP`. تُطبَّق رقعة `packaging/patches/0001-mtk-weak-stub-export-guards.patch` (SHA-256 `02d9cf0d5acbec2cdda442b1a59c85bc65fcea45742f9375f3c2799f1a30a1ca`) بعد البناء المرجعي وتحمي `register_3way_semaphore_notifier`/`unregister_3way_semaphore_notifier` (عند تعطيل SND_SOC_MEDIATEK)، `dmabuf_to_secure_handle` (عند تعطيل MTK_TRUSTED_MEMORY_SUBSYSTEM)، و`clk_buf_voter_ctrl_by_id` (عند تعطيل MTK_CLKBUF أو MTK_CLKBUF_V1). محاكاة kconfiglib محليًا أظهرت تغيّر 3 رموز فقط (`MTK_SCP`، `RPMSG_MTK_SCP`، `VIDEO_MEDIATEK_VCODEC_SCP`) وبقاء كل الرموز المطلوبة `=y` (84) دون أي `=m` جديد.
 - **متروك عن قصد:** `CPU_IDLE=n` لأن stock استخدم `ARM_MTK_CPUIDLE` غير الموجود في 5.10، وربط MTK LPM/PSCI idle غير مختبر؛ كما بقيت `DEVTMPFS`/`SECURITYFS`/`SECURITY_PATH`/`NF_TABLES`/`MODULE_SIG` مثل stock، واحتُفظ بإضافات baseline مثل USER_NS/CGROUP_DEVICE/CGROUP_PIDS/IPC_NS.
 
 ### 10.3 دمج KernelSU وأدلة التحقق
@@ -360,8 +362,8 @@ make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 
 ### 10.6 الاختبارات PASS وFAIL وNOT TESTED
 
-- **PASS (host/CI):** 85 اختبار host (منها fail-closed للأجهزة/الـ slots/التخطيط/الـ payload، ترتيب النسخ الاحتياطي بعد dump_boot وقبل write_boot، فشل النسخ الاحتياطي قبل الكتابة، تحقق الإعداد الفعلي، تحقق مصدر KernelSU ورفض commit غير مثبت، رفض شجرة kernel غير مطابقة، تحليل boot v2/DTBO/FDT، ZIP/checksum/tamper)؛ بناء baseline `5.10.214-Genesis` ثم `5.10.214-NBKERNEL` مع KernelSU والإعداد الجديد؛ تحقق الإعداد الفعلي والرموز والـ DTB/DTBO/image وZIP.
-- **FAIL:** لا يوجد فشل متبقٍ في آخر تشغيل ناجح (تُحدَّث النتائج النهائية أدناه بعد اكتمال التشغيل الحالي).
+- **PASS (host/CI):** 87 اختبار host (منها fail-closed للأجهزة/الـ slots/التخطيط/الـ payload، ترتيب النسخ الاحتياطي بعد dump_boot وقبل write_boot، فشل النسخ الاحتياطي قبل الكتابة، تحقق الإعداد الفعلي ورفض `CONFIG_MTK_SCP`، فحص حراس رقعة `mtk_stubs.c`، تحقق مصدر KernelSU ورفض commit غير مثبت، رفض شجرة kernel غير مطابقة، تحليل boot v2/DTBO/FDT، ZIP/checksum/tamper)؛ بناء baseline `5.10.214-Genesis` ثم تطبيق الرقعة ودمج KernelSU والإعداد الجديد وبناء `5.10.214-NBKERNEL`؛ تحقق الإعداد الفعلي والرموز والـ DTB/DTBO/image وZIP (تُسجَّل النتيجة النهائية أدناه بعد اكتمال التشغيل الحالي).
+- **FAIL:** لا يوجد فشل متبقٍ في آخر تشغيل ناجح (النتيجة النهائية تُحدَّث في §10.11 بعد اكتمال التشغيل الحالي `50876801763` على commit `bf84441`؛ التشغيل السابق `50868711356` فشل في ربط `vmlinux.o` بسبب تكرار `__crc_*` وتم إصلاح سببه).
 - **NOT TESTED:** الإقلاع الفعلي، Android 17 userspace/Binder/ashmem/F2FS/fscrypt/dm-verity، كل العتاد، KernelSU manager/root runtime، تحميل وحدات vendor 4.19، إعادة التعبئة الفعلية بـ magiskboot على الهاتف، والنسخ الاحتياطي/الاستعادة الحقيقيين.
 
 ### 10.7 معلومات ما زالت مطلوبة من المالك
@@ -376,8 +378,9 @@ make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 
 - الفرع: `opencode/rosemary-5.10-work` (بدون force-push أو دمج إلى main).
 - commit التنفيذ الرئيسي: `2ae3b96` (`feat: integrate KernelSU, Android config, boot backup and CI validation`).
-- commit التوثيق/المصادر النهائي: يُسجَّل بعد دفعه (يحتوي هذه الوثائق و`manifest/sources.json`).
-- تشغيل CI الحالي: `50860816108` — <https://github.com/nadjmbo-pixel/NBKERNEL/actions/runs/50860816108> (النتائج النهائية والـ artifacts تُضاف بعد اكتماله).
+- commits لاحقة: `a4d235b` (كل الوثائق وSOURCES/manifest)، `eea7d66` (تفعيل NETDEVICES/NET_CORE/ARM64_CRYPTO)، `b01f45f` (تشخيصات CI مدمجة عبر annotations)، `bf84441` (إصلاح تعارضات `__crc_*` عبر رقعة `mtk_stubs.c` وتعطيل `CONFIG_MTK_SCP`، اختبارات 87).
+- commit التوثيق النهائي/تحديث النتائج: يُسجَّل بعد دفعه (تعديلات docs فقط بعد اكتمال التشغيل، لا تعيد تشغيل CI لأن مسارات docs غير مشمولة في triggers).
+- تشغيل CI الحالي: `50876801763` — <https://github.com/nadjmbo-pixel/NBKERNEL/actions/runs/50876801763> على commit `bf84441` (النتائج النهائية والـ artifacts في §10.11 بعد اكتماله).
 
 ### 10.9 النسخ الاحتياطي والاستعادة
 

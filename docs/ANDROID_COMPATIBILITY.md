@@ -15,7 +15,14 @@ The pinned 5.10 baseline effective config (prior run 50836331748) had Binder/Bin
 
 ## Changes applied
 
-`packaging/configs/rosemary-android.config` (99 CONFIG symbols, each verified to exist in the pinned 5.10 Kconfig tree) is merged after the clean baseline build with `scripts/kconfig/merge_config.sh -m -O out out/.config` and `make olddefconfig`, then `CONFIG_LOCALVERSION="-NBKERNEL"` is set and the kernel is rebuilt. The effective config is checked by `python3 packaging/scripts/package.py validate-config` in CI.
+`packaging/configs/rosemary-android.config` (101 enabled `CONFIG_...` assignments plus one explicit disable, `# CONFIG_MTK_SCP is not set`; 102 symbol entries total, each verified to exist in the pinned 5.10 Kconfig tree) is merged after the clean baseline build with `scripts/kconfig/merge_config.sh -m -O out out/.config` and `make olddefconfig`, then `CONFIG_LOCALVERSION="-NBKERNEL"` is set and the kernel is rebuilt. Before that rebuild, CI applies the reviewed patch `packaging/patches/0001-mtk-weak-stub-export-guards.patch` (SHA-256 `02d9cf0d5acbec2cdda442b1a59c85bc65fcea45742f9375f3c2799f1a30a1ca`) to the kernel checkout and logs the result to `build-output/mtk-export-guard.log`. The effective config is checked by `python3 packaging/scripts/package.py validate-config` in CI, including that `CONFIG_MTK_SCP` and `CONFIG_RPMSG_MTK_SCP` stay disabled.
+
+**Module/export collision fix (`CONFIG_MODVERSIONS=y`):** the pinned MTK tree ships weak `EXPORT_SYMBOL` stubs in `drivers/misc/mediatek/mtk_stubs.c` for symbols that also have real exported implementations in drivers enabled by the Android config. With `CONFIG_MODVERSIONS=y` (and `CONFIG_LTO_CLANG=y`) the duplicate exports produced duplicate `__crc_*` symbols at `LD vmlinux.o` and would also fail modpost duplicate-export checks. The reviewed patch guards only those weak stubs with `IS_ENABLED`:
+- `register_3way_semaphore_notifier` / `unregister_3way_semaphore_notifier` only when `!IS_ENABLED(CONFIG_SND_SOC_MEDIATEK)` (real implementation in `sound/soc/mediatek/common/mtk-afe-external.c`);
+- `dmabuf_to_secure_handle` only when `!IS_ENABLED(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM)` (real implementation in `drivers/dma-buf/heaps/mtk_sec_heap.c`);
+- `clk_buf_voter_ctrl_by_id` only when `!IS_ENABLED(CONFIG_MTK_CLKBUF) || !IS_ENABLED(CONFIG_MTK_CLKBUF_V1)` (real implementation in `drivers/misc/mediatek/clkbuf/v1/src/mtk-srclken-rc-hw.c`).
+
+In addition, mainline remoteproc `CONFIG_MTK_SCP` is explicitly disabled. It supports only `mediatek,mt8183-scp`/`mediatek,mt8192-scp`, while rosemary's `mt6785.dts` uses the vendor `compatible="mediatek,scp"` and the legacy `CONFIG_MTK_TINYSYS_SCP_SUPPORT=y` stack; building both exported conflicting `scp_ipi_send` symbols (weak mainline vs strong `drivers/misc/mediatek/scp/rv/scp_wrapper_ipi.c`). Stock 4.19 did not enable `CONFIG_MTK_SCP`. Local kconfiglib simulation against the prior effective config shows disabling it changes only `CONFIG_MTK_SCP=y→n`, `CONFIG_RPMSG_MTK_SCP=y→n` and `CONFIG_VIDEO_MEDIATEK_VCODEC_SCP=y→n` (the latter two are dependency-selected), while all 84 required `=y` symbols remain `y` and no new `=m` symbols appear.
 
 Key groups enabled (all matching stock 4.19 values and 5.10 dependencies):
 
@@ -30,6 +37,7 @@ Key groups enabled (all matching stock 4.19 values and 5.10 dependencies):
 ## Deliberate exclusions / risks
 
 - **CPU_IDLE stays `n`**: stock 4.19 used MediaTek cpuidle (`ARM_MTK_CPUIDLE=y`), which does not exist in the pinned 5.10 tree. The MTK LPM files exist under `drivers/misc/mediatek/lpm` but are not wired to the 5.10 DTS PSCI idle states, and enabling mainline `ARM_PSCI_CPUIDLE` on this MTK port is untested. Enabling it blindly could change suspend/idle and compilation paths; documented in `docs/KNOWN_ISSUES.md`.
+- **Mainline `CONFIG_MTK_SCP` stays disabled** in favour of the legacy `CONFIG_MTK_TINYSYS_SCP_SUPPORT=y` stack retained from `rosemary_defconfig`. This avoids a duplicate `scp_ipi_send`/`__crc_scp_ipi_send` link failure; any MT6785 feature that would depend on the mainline remoteproc driver (which does not list MT6785 compatible strings) remains unvalidated and `NOT TESTED`.
 - **DEVTMPFS, SECURITYFS, SECURITY_PATH, NF_TABLES, MODULE_SIG** remain off to match the stock 4.19 config values (baseline already had SELinux/seccomp/BPF).
 - Existing baseline extras (`USER_NS`, `CGROUP_DEVICE`, `CGROUP_PIDS`, `IPC_NS`, `ANDROID_VENDOR_HOOKS`) were not removed.
 - **Vendor 4.19 modules are not made compatible by enabling `MODULES`/`MODVERSIONS`.** Their vermagic and symbol CRCs belong to a different kernel generation; runtime loading is `NOT TESTED` and expected to require 5.10-built modules.

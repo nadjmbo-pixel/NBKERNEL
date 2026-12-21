@@ -9,9 +9,9 @@ Release status must remain **COMPILED — NOT DEVICE VALIDATED** until real devi
 - [x] Pinned kernel source/toolchain recorded in CI (`5.10.214`, Android Clang r522817, `LLVM=1 LLVM_IAS=1`).
 - [x] Clean baseline `5.10.214-Genesis` built before NBKERNEL changes.
 - [x] Evidence-backed Android config fragment merged and effective config validated: Binder/BinderFS/ashmem/TMPFS/EXT4/fscrypt/verity/dm-verity/dm-crypt/modules/modversions/kprobes/quota/FUSE/overlay/PSI/cgroup/wakelocks/netfilter/crypto/KSU=y.
-- [x] Official KernelSU v3.3.2 pinned tag/commit/full history/tarball/license hashes verified; hooks applied idempotently; version 32767, manager package, preinit runner and symbols verified in build.
+- [x] Official KernelSU v3.3.2 pinned tag/commit/full history/tarball/license hashes verified; reviewed `mtk_stubs.c` weak-export guard patch applied after clean baseline; mainline `CONFIG_MTK_SCP` disabled in favour of the legacy MT6785 SCP stack; hooks applied idempotently; version 32767, manager package, preinit runner and symbols verified in build.
 - [x] Built DTB/Image/boot v2 + DTBO/FDT synthetic layout validated structurally; host parser positive/negative tests pass.
-- [x] Host packaging/installer tests pass: 85 checks including device/slot/layout/payload rejection, mandatory backup after `dump_boot` and before `write_boot`, fail-closed backup errors, ZIP tamper/checksum rejection.
+- [x] Host packaging/installer tests pass: 87 checks including patch guard/config checks, device/slot/layout/payload rejection, mandatory backup after `dump_boot` and before `write_boot`, fail-closed backup errors, ZIP tamper/checksum rejection.
 - [x] Recovery ZIP fail-closed for rosemary-only/A-B active slot only; no extra partition payloads; preserves ramdisk/existing boot DTB; vbmeta untouched; backup `.img`/`.sha256`/`.txt` required before replacement.
 - [x] CI displays PASS/FAIL/NOT TESTED and uploads recovery ZIP, build outputs, logs, checksums and validation summary.
 - [x] All required docs present under `docs/` and linked from `README.md`; source/license pins recorded in `SOURCES.md`/`manifest/sources.json`.
