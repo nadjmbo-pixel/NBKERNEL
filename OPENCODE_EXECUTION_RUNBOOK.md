@@ -16,13 +16,13 @@
 **Absolute prohibitions**
 1. Never flash, fastboot flash, sideload, reboot the phone, write partitions, or run commands against a connected phone that modify it.
 2. Never replace, delete, or damage the working 4.19 kernel, boot image, recovery, or rollback path.
-3. Never create a flashable ZIP, installer, recovery package, or auto-flash action.
+3. A flashable recovery ZIP may be created only under FLASHABLE_ZIP_RUNBOOK.md, after the actual rosemary image format, partition target, slot behavior, and recovery compatibility are verified. Never flash a device or run auto-flash actions.
 4. Never force-push, rewrite history, push to an unrelated repository, or use personal access tokens embedded in scripts/workflows.
 5. Never commit credentials, signing keys, proprietary vendor blobs, private device data, or unverified binaries.
 6. Never remove hardware features/drivers simply to make compilation pass.
 7. Never invent DTS nodes, GPIOs, regulator/voltage values, clocks, interrupts, firmware names, hardware support, test results, or provenance.
 8. A successful compile is not evidence that the kernel boots or that every device feature works.
-9. Keep all CI workflows build-only and artifact-only. No publishing flashable packages or device operations.
+9. CI may compile the kernel and upload validated build/package artifacts, including a device-checked AnyKernel3 recovery ZIP. Never perform device operations, auto-publish Releases, send Telegram messages, or write partitions.
 10. Do not change repository owner, name, default branch, or project identity.
 
 If an instruction elsewhere conflicts with this section, this section wins.
@@ -210,10 +210,10 @@ Requirements:
 - build the correct Image/Image.gz and DTB/DTBO outputs only after identifying the source's actual targets;
 - preserve build logs and compiler version;
 - produce SHA-256 checksums for artifacts;
-- upload diagnostic artifacts only;
+- upload build logs, configuration, checksums, and a validated recovery ZIP as artifacts only;
 - use least permissions; read-only permissions unless a specific write is essential;
 - no secrets required for a normal build;
-- no release creation, Telegram notification, deployment, force push, device connection, flashing, or partition write.
+- no Release creation, Telegram notification, deployment, force push, phone flashing, sideloading, or partition write;
 
 Do not invent a compiler version. Inspect the kernel's documented toolchain requirements and test a supported compiler. If the build fails, preserve the complete logs and fix root causes. Do not remove drivers/configs to hide errors.
 
@@ -243,7 +243,7 @@ Validation checklist:
 - [ ] Image and relevant DTB/DTBO existence and sizes checked;
 - [ ] SHA-256 checksums generated;
 - [ ] module ABI/symbol checks run if modules are built;
-- [ ] no flashable package produced;
+- [ ] recovery ZIP passes the gates in FLASHABLE_ZIP_RUNBOOK.md, or ZIP generation is blocked with the missing evidence documented;
 - [ ] no phone partitions or device state touched.
 
 Runtime boot, display, touch, camera, audio, GPU, connectivity, sensors, charging, thermal, suspend, and battery testing must remain marked **not tested** unless the maintainer independently performs and reports those tests. Do not perform them.
@@ -264,7 +264,9 @@ Create/update these real files based on inspection, not placeholders:
 - `docs/BUILD_AND_VALIDATION.md` — exact reproducible build commands, toolchain, outputs, checks, results, and blockers.
 - `docs/MT6785_REFERENCE_DIFF.md` — focused comparison of the secondary source's MT6785 files and adoption decisions.
 - `SOURCES.md` — pinned revisions, licensing/provenance, accepted/rejected tools.
-- `.github/workflows/...` — build-only workflow using the imported submodule.
+- `.github/workflows/...` — kernel build plus safe package-artifact workflow using the imported submodule;
+- `FLASHABLE_ZIP_RUNBOOK.md` — canonical recovery ZIP, Magisk/KernelSU distinction, branding, and safety requirements;
+- `docs/FLASHING_AND_RESTORE.md` — verified installation and restore instructions;
 - `README.md` — concise truthful status and links to the above.
 
 Do not mark work complete while these reports contain unverified claims or empty template rows. If a phase cannot be completed, state precisely what is blocked and what evidence is missing.
@@ -288,4 +290,4 @@ At the end, report:
 8. explicit statement that no phone flashing or partition writes occurred;
 9. explicit statement that compile success does not establish boot compatibility.
 
-**Definition of done:** real source/config/workflow changes exist, the compatibility matrix is evidence-based, the build-only workflow uses the pinned kernel submodule, and a baseline build has either succeeded with recorded outputs or failed with complete reproducible diagnostics. A plan, README, or submodule link alone is not completion.
+**Definition of done:** real source/config/workflow changes exist, the compatibility matrix is evidence-based, the workflow builds the pinned kernel submodule, and a baseline build has succeeded or failed with reproducible diagnostics. A recovery ZIP must be generated from that successful build only when every gate in FLASHABLE_ZIP_RUNBOOK.md passes; otherwise the blocker and missing evidence must be recorded and no ZIP emitted. A plan, README, or submodule link alone is not completion.
