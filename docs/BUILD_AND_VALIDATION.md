@@ -51,6 +51,7 @@ mixed GNU-binutils experiment and was removed.
 ### 1. Unmodified baseline first
 
 ```sh
+export LOCALVERSION=
 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 rosemary_defconfig
 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
@@ -66,13 +67,17 @@ branding step does not run.
 ### 2. NBKERNEL localversion after baseline success
 
 ```sh
+export LOCALVERSION=
 scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
 ```
 
-The workflow verifies `CONFIG_LOCALVERSION="-NBKERNEL"`, release
-`5.10.214-NBKERNEL`, required output files, embeds `Linux version
+`LOCALVERSION=` is exported as an empty environment variable so the pinned
+`scripts/setlocalversion` does not append its scm-derived `+` suffix when the
+detached checkout is not at a tagged commit (the first CI attempt with the new
+workflow failed its strict baseline release assertion for that reason). The workflow verifies
+`CONFIG_LOCALVERSION="-NBKERNEL"`, release `5.10.214-NBKERNEL`, required output files, embeds `Linux version
 5.10.214-NBKERNEL` in `Image` (checked with `strings`/`grep`), records whether
 `Image.gz-dtb` byte-equals `Image.gz`, saves `kernel.config`, `System.map`,
 `kernel.release`, `build.log`, `toolchain-info.txt`, `source-info.txt`,
@@ -133,7 +138,7 @@ NBK_TEST_AK3_DIR=/tmp/.../AnyKernel3-41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1 \
   bash packaging/tests/run_tests.sh
 ```
 
-Result: **PASSED=71 FAILED=0 — ALL HOST PACKAGING/INSTALLER TESTS PASSED**.
+Result: **PASSED=72 FAILED=0 — ALL HOST PACKAGING/INSTALLER TESTS PASSED**.
 These tests use a synthetic dummy ARM64 header/FDT fixture for packaging
 logic tests and explicitly do not compile or flash a real kernel. Failure
 cases proven to abort before any write call (`dump_boot`/`write_boot` marker

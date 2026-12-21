@@ -128,6 +128,8 @@ jobs:
           set -Eeuo pipefail
           set -o pipefail
           cd kernel
+          # Empty LOCALVERSION suppresses the scm-derived "+" suffix added by scripts/setlocalversion when the pinned checkout is not at a tag.
+          export LOCALVERSION=""
           MAKE_ARGS=(O=out ARCH=arm64 LLVM=1 LLVM_IAS=1)
           make "${MAKE_ARGS[@]}" rosemary_defconfig 2>&1 | tee ../build-output/baseline-config.log
           make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee -a ../build-output/baseline-config.log
@@ -136,7 +138,9 @@ jobs:
           make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz-dtb 2>&1 | tee ../build-output/baseline-build.log
           cp out/include/config/kernel.release ../build-output/baseline.kernel.release
           kv="$(cat ../build-output/kernel.version)"
-          test "$(cat ../build-output/baseline.kernel.release)" = "$kv-Genesis"
+          baseline_release="$(cat out/include/config/kernel.release)"
+          echo "baseline_release=$baseline_release"
+          test "$baseline_release" = "$kv-Genesis"
           for f in out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image.gz-dtb out/arch/arm64/boot/dts/mediatek/mt6785.dtb out/arch/arm64/boot/dts/mediatek/rosemary.dtb; do
             test -s "$f"
           done
@@ -155,6 +159,7 @@ jobs:
           set -Eeuo pipefail
           set -o pipefail
           cd kernel
+          export LOCALVERSION=""
           MAKE_ARGS=(O=out ARCH=arm64 LLVM=1 LLVM_IAS=1)
           scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
           make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee ../build-output/branding-config.log
@@ -162,7 +167,9 @@ jobs:
           grep -q '^CONFIG_LOCALVERSION="-NBKERNEL"$' ../build-output/kernel.config
           make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz-dtb 2>&1 | tee ../build-output/build.log
           kv="$(cat ../build-output/kernel.version)"
-          test "$(cat out/include/config/kernel.release)" = "$kv-NBKERNEL"
+          branded_release="$(cat out/include/config/kernel.release)"
+          echo "branded_release=$branded_release"
+          test "$branded_release" = "$kv-NBKERNEL"
           for f in out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image.gz-dtb out/arch/arm64/boot/dts/mediatek/mt6785.dtb out/arch/arm64/boot/dts/mediatek/rosemary.dtb; do
             test -s "$f"
           done
@@ -184,6 +191,7 @@ jobs:
           fi
           date -u +%Y-%m-%dT%H:%M:%SZ > ../build-output/build-timestamp.txt
           cat > ../build-output/build-command.txt <<'EOF'
+          export LOCALVERSION=
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 rosemary_defconfig
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
@@ -218,13 +226,23 @@ jobs:
               msg = str(msg).replace("%", "%25").replace("\r", "").replace("\n", " ")[:900]
               print(f"::error::{msg}")
 
+          for rel in (
+              "build-output/baseline.kernel.release",
+              "build-output/kernel.release",
+              "build-output/image-version.txt",
+              "build-output/payload-comparison.txt",
+          ):
+              rp = Path(rel)
+              if rp.is_file() and rp.stat().st_size > 0:
+                  emit(f"{rp.name}={rp.read_text(encoding='utf-8', errors='replace').strip()[:400]}")
+
           found = False
           for path in candidates:
               if not path.is_file() or path.stat().st_size == 0:
                   continue
               lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
               hits = [l for l in lines if re.search(r"(fatal error:|error:|undefined reference|No rule to make target|No such file or directory|collect2:|ld\.lld: error|clang: error|make.*\*\*\*)", l)]
-              selected = hits[-10:] if hits else lines[-10:]
+              selected = hits[-6:] if hits else lines[-4:]
               emit(f"{path.name}: failure excerpt ({len(lines)} lines total)")
               for l in selected:
                   emit(f"{path.name}: {l.strip()}")

@@ -182,7 +182,7 @@ python3 packaging/scripts/package.py verify-checksums --dir /path/to/dist --file
 
 The test suite uses mocked `getprop`, mocked partition paths in a temporary
 directory, and stubbed AK3 `dump_boot`/`write_boot` functions. It never reads
-or writes a phone partition. It currently passes 71 assertions covering:
+or writes a phone partition. It currently passes 72 assertions covering:
 
 - shell/Python syntax checks;
 - happy-path active slot `_a` and `_b` resolution reaching the stubbed
