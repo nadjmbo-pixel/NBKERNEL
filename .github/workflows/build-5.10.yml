@@ -334,7 +334,11 @@ jobs:
           candidates = [
               Path("build-output/baseline-build.log"),
               Path("build-output/baseline-config.log"),
+              Path("build-output/config-merge.log"),
               Path("build-output/branding-config.log"),
+              Path("build-output/config-validation.log"),
+              Path("build-output/kernelsu-fetch.log"),
+              Path("build-output/kernelsu-integrate.log"),
               Path("build-output/build.log"),
           ]
           def emit(msg):
@@ -356,7 +360,7 @@ jobs:
               if not path.is_file() or path.stat().st_size == 0:
                   continue
               lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-              hits = [l for l in lines if re.search(r"(fatal error:|error:|undefined reference|No rule to make target|No such file or directory|collect2:|ld\.lld: error|clang: error|make.*\*\*\*)", l)]
+              hits = [l for l in lines if re.search(r"(fatal error:|error:|CONFIG ERROR|ERROR:|undefined reference|No rule to make target|No such file or directory|collect2:|ld\.lld: error|clang: error|make.*\*\*\*|Traceback|mismatch|invalid)", l)]
               selected = hits[-6:] if hits else lines[-4:]
               emit(f"{path.name}: failure excerpt ({len(lines)} lines total)")
               for l in selected:

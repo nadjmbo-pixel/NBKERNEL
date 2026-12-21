@@ -15,7 +15,7 @@ The pinned 5.10 baseline effective config (prior run 50836331748) had Binder/Bin
 
 ## Changes applied
 
-`packaging/configs/rosemary-android.config` (97 CONFIG symbols, each verified to exist in the pinned 5.10 Kconfig tree) is merged after the clean baseline build with `scripts/kconfig/merge_config.sh -m -O out out/.config` and `make olddefconfig`, then `CONFIG_LOCALVERSION="-NBKERNEL"` is set and the kernel is rebuilt. The effective config is checked by `python3 packaging/scripts/package.py validate-config` in CI.
+`packaging/configs/rosemary-android.config` (99 CONFIG symbols, each verified to exist in the pinned 5.10 Kconfig tree) is merged after the clean baseline build with `scripts/kconfig/merge_config.sh -m -O out out/.config` and `make olddefconfig`, then `CONFIG_LOCALVERSION="-NBKERNEL"` is set and the kernel is rebuilt. The effective config is checked by `python3 packaging/scripts/package.py validate-config` in CI.
 
 Key groups enabled (all matching stock 4.19 values and 5.10 dependencies):
 
@@ -24,7 +24,7 @@ Key groups enabled (all matching stock 4.19 values and 5.10 dependencies):
 - **Dynamic partitions/verity:** `MD=y`, `BLK_DEV_DM=y`, `DM_VERITY=y`, `DM_VERITY_FEC=y`, `DM_CRYPT=y`, `DM_DEFAULT_KEY=y`, `DM_SNAPSHOT=y`, `DM_UEVENT=y`.
 - **Modules/kprobes/symbols:** `MODULES=y`, `MODULE_UNLOAD=y`, `MODVERSIONS=y`, `MODULE_SRCVERSION_ALL=y` (stock 4.19 matched), `KPROBES=y`, `KPROBE_EVENTS=y`, `KALLSYMS_ALL=y` + `DEBUG_KERNEL=y` (KernelSU symbol resolution), `HEADERS_INSTALL=y` (exports UAPI headers to `usr/include` for the official KernelSU preinit runner).
 - **Android process/wakelock features:** `PSI=y`, `CGROUP_FREEZER=y`, `CGROUP_BPF=y`, `PM_WAKELOCKS=y/LIMIT=100/GC=y`.
-- **Connectivity/VPN/tethering/netfilter/crypto:** UNIX, PACKET, BRIDGE, XFRM/ESP/NET_KEY, VETH, TUN, NET_SCHED/NET_CLS_ACT, NF_CONNTRACK/XTABLES/NF_NAT, IPv4/IPv6 iptables filter/mangle/nat + common XT matches, AES/XTS/CTS/CBC/ECB/CTR/HMAC/SHA512 and ARM64 AES CE, `BLK_DEV_LOOP=y`, stock USB gadget `F_ACC/F_AUDIO_SRC/F_MIDI`.
+- **Connectivity/VPN/tethering/netfilter/crypto:** NETDEVICES + NET_CORE (both `y` in stock 4.19; needed for VETH/TUN and networking core), UNIX, PACKET, BRIDGE, XFRM/ESP/NET_KEY, VETH, TUN, NET_SCHED/NET_CLS_ACT, NF_CONNTRACK/XTABLES/NF_NAT, IPv4/IPv6 iptables filter/mangle/nat + common XT matches, ARM64_CRYPTO + AES/XTS/CTS/CBC/ECB/CTR/HMAC/SHA512 and ARM64 AES CE (ARM64_CRYPTO and NETDEVICES/NET_CORE all `y` in stock 4.19; without them Kconfig silently dropped VETH/TUN/CRYPTO_AES_ARM64* and CI config validation failed), `BLK_DEV_LOOP=y`, stock USB gadget `F_ACC/F_AUDIO_SRC/F_MIDI`.
 - **Official KernelSU:** `CONFIG_KSU=y` after reviewed pinned integration (see `docs/KERNELSU_INTEGRATION.md`). `KSU_DEBUG`, `KSU_DISABLE_MANAGER`, `KSU_DISABLE_POLICY` remain unset/default `n`.
 
 ## Deliberate exclusions / risks
