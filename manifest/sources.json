@@ -1,0 +1,45 @@
+{
+  "project": "NBKERNEL",
+  "maintainer": "nbnadjm",
+  "device": {
+    "manufacturer": "Xiaomi",
+    "model": "Redmi Note 10S",
+    "codename": "rosemary",
+    "soc": "MediaTek MT6785"
+  },
+  "target_kernel": "5.10",
+  "sources": [
+    {
+      "name": "mt6785-linux-5.10-legacy",
+      "url": "https://github.com/Youffx/android_kernel_xiaomi_mt6785_5.10.git",
+      "branch": "legacy",
+      "commit": "2c84baa27eb6131c0314d4494f57980c12c0c5e8",
+      "defconfig": "rosemary_defconfig",
+      "role": "primary-build-candidate",
+      "license_review": "pending"
+    },
+    {
+      "name": "mt6785-linux-5.10-gki",
+      "url": "https://github.com/Youffx/android_kernel_xiaomi_mt6785_5.10.git",
+      "branch": "gki",
+      "commit": "2b2df54cc5d2cc77cf3c4d9c152301c4a6f0f102",
+      "defconfig": "rosemary_gki_defconfig",
+      "role": "alternative-gki-candidate",
+      "license_review": "pending"
+    },
+    {
+      "name": "rosemary-device-reference",
+      "url": "https://github.com/Youffx/kernel_xiaomi_rosemary.git",
+      "branch": "main",
+      "commit": "79def611adf250e663835762febb1e2d76897b83",
+      "role": "reference-only-until-kernel-base-verified",
+      "license_review": "pending"
+    }
+  ],
+  "policy": {
+    "clone_upstreams_in_ci": true,
+    "copy_upstream_trees_into_this_repo": false,
+    "flash_or_modify_device": false,
+    "claim_boot_compatibility_from_compile": false
+  }
+}
