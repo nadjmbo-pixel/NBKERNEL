@@ -19,6 +19,24 @@ The installer now performs a mandatory verified raw backup of the active boot im
 
 Installer output prints the backup file path and SHA-256. Keep the `.img`, `.sha256`, and `.txt` files somewhere persistent and copy them off-device too. Note: if the ZIP is stored on `/sdcard`, the backup is placed next to it under `NBKERNEL/backup`; verify the file exists and hash matches before rebooting.
 
+## Owner pre-install safety backup (recommended, read-only)
+
+The installer's automatic backup covers only the active boot image. Before any owner-led test, also keep verified copies of the other boot-related partitions and the exact ROM/recovery you used. These commands are examples for a recovery shell with confirmed `rosemary` device nodes; they only read partitions and copy to persistent storage (they do **not** write partitions):
+
+```sh
+# Verify device and list boot-related partition paths first (do not guess).
+ls -l /dev/block/by-name/boot_a /dev/block/by-name/boot_b \
+      /dev/block/by-name/dtbo /dev/block/by-name/vbmeta 2>/dev/null
+mkdir -p /sdcard/NBKERNEL/backup/preinstall
+for p in boot_a boot_b dtbo vbmeta; do
+  [ -e "/dev/block/by-name/$p" ] || continue
+  dd if="/dev/block/by-name/$p" of="/sdcard/NBKERNEL/backup/preinstall/$p.img" bs=4096
+  sha256sum "/sdcard/NBKERNEL/backup/preinstall/$p.img" | tee "/sdcard/NBKERNEL/backup/preinstall/$p.img.sha256"
+done
+```
+
+Record the active slot and ROM version/build number, copy these images and checksums off-device, and keep the matching recovery/ROM archive. Do not commit or upload proprietary firmware dumps to the public repository. The installer itself never writes `dtbo`, `vbmeta`, `userdata`, or `super`; these extra backups are rollback protection for owner testing only. If `vbmeta` is absent or named differently on the device, do not guess a path; note it and stop.
+
 ## Restore procedure (owner-guided, not executed by agent/CI)
 
 Preconditions: working recovery (e.g., the supplied TWRP/hybrid recovery image matching the device) or fastboot path, verified backup file, active slot known.

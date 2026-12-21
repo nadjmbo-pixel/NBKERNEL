@@ -14,7 +14,7 @@
 ## Before you start
 
 1. Verify downloaded artifact against `SHA256SUMS` and `BUILD_INFO.txt`; confirm `device_boot_test=NOT TESTED` and `hardware_validation=NOT TESTED`.
-2. Keep a known-working recovery (matching TWRP/hybrid) and a verified stock boot or previous boot backup; note your active slot (`_a` or `_b`).
+2. Keep a known-working recovery (matching TWRP/hybrid) and a verified stock boot or previous boot backup; note your active slot (`_a` or `_b`). Before testing, make read-only raw backups of `boot_a`, `boot_b`, `dtbo` (and `vbmeta` if present) plus SHA-256 checksums to persistent storage and copy them off-device; see `docs/BACKUP_AND_RESTORE.md`.
 3. Do **not** use fastboot/sideload instructions from random sites; perform only owner-verified recovery steps.
 4. Read `docs/BACKUP_AND_RESTORE.md` and `docs/KNOWN_ISSUES.md` first.
 
