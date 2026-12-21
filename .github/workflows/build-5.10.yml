@@ -1,4 +1,4 @@
-name: NBKERNEL 5.10 - build only
+name: NBKERNEL 5.10 - build and validate recovery package
 
 on:
   workflow_dispatch:
@@ -6,25 +6,61 @@ on:
     paths:
       - ".github/workflows/build-5.10.yml"
       - "manifest/sources.json"
+      - "packaging/**"
+      - "kernel"
 
 permissions:
   contents: read
 
+env:
+  PINNED_SOURCE_COMMIT: 2c84baa27eb6131c0314d4494f57980c12c0c5e8
+  SOURCE_REPOSITORY: https://github.com/Youffx/android_kernel_xiaomi_mt6785_5.10
+  PINNED_AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+  PINNED_AK3_TARBALL_SHA256: 792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2
+  KERNEL_DEFCONFIG: arch/arm64/configs/rosemary_defconfig
+
 jobs:
+  packaging-tests:
+    name: Host packaging and installer preflight tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout NBKERNEL repository
+        uses: actions/checkout@v4
+
+      - name: Ensure host test tools
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y unzip
+          fi
+          python3 --version
+          sha256sum --version | sed -n '1p'
+          curl --version | sed -n '1p'
+
+      - name: Run packaging, ZIP, branding, and installer preflight tests
+        run: |
+          set -o pipefail
+          bash packaging/tests/run_tests.sh 2>&1 | tee packaging-tests.log
+
+      - name: Upload packaging test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBKERNEL-5.10-packaging-tests-${{ github.run_number }}
+          path: packaging-tests.log
+          if-no-files-found: warn
+          retention-days: 14
+
   build-legacy:
-    name: Build MT6785 rosemary legacy 5.10
+    name: Build pinned rosemary Linux 5.10 baseline and NBKERNEL image
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     steps:
-      - name: Checkout NBKERNEL integration repository
+      - name: Checkout NBKERNEL repository
         uses: actions/checkout@v4
 
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache flex git libelf-dev liblz4-tool libncurses-dev libssl-dev lzop python3 rsync unzip zip zlib1g-dev
-
-      - name: Checkout pinned MT6785 kernel source
+      - name: Checkout pinned MT6785 5.10 kernel source
         uses: actions/checkout@v4
         with:
           repository: Youffx/android_kernel_xiaomi_mt6785_5.10
@@ -32,52 +68,247 @@ jobs:
           path: kernel
           fetch-depth: 1
 
-      - name: Verify source and configuration
+      - name: Install build dependencies
         run: |
-          cd kernel
-          echo "SOURCE_COMMIT=$(git rev-parse HEAD)" | tee ../source-info.txt
-          grep -m1 '^VERSION =' Makefile
-          grep -m1 '^PATCHLEVEL =' Makefile
-          test -f arch/arm64/configs/rosemary_defconfig
-          test -f COPYING
-          echo "Verified rosemary_defconfig and COPYING."
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev liblz4-tool libncurses-dev libssl-dev lzop python3 rsync unzip zip zlib1g-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
       - name: Install Android Clang r522817
         run: |
+          set -Eeuo pipefail
           mkdir -p "$RUNNER_TEMP/clang"
-          curl -L --fail --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz" -o "$RUNNER_TEMP/clang.tar.gz"
+          curl -fsSL --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz" -o "$RUNNER_TEMP/clang.tar.gz"
+          sha256sum "$RUNNER_TEMP/clang.tar.gz" > "$RUNNER_TEMP/clang-archive-sha256.txt"
           tar -xzf "$RUNNER_TEMP/clang.tar.gz" -C "$RUNNER_TEMP/clang"
           echo "$RUNNER_TEMP/clang/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/clang/bin/clang" --version | sed -n '1,2p'
 
-      - name: Build kernel image
-        env:
-          ARCH: arm64
-          LLVM: "1"
-          LLVM_IAS: "1"
+      - name: Verify pinned source and record toolchain identity
         run: |
+          set -Eeuo pipefail
+          mkdir -p build-output
+          actual="$(git -C kernel rev-parse HEAD)"
+          gitlink="$(git ls-tree HEAD kernel | awk '{print $3}')"
+          test "$actual" = "$PINNED_SOURCE_COMMIT"
+          test "$actual" = "$gitlink"
+          test -f kernel/arch/arm64/configs/rosemary_defconfig
+          test -f kernel/COPYING
+          srcver="$(awk -F' = ' '/^VERSION = /{v=$2} /^PATCHLEVEL = /{p=$2} /^SUBLEVEL = /{s=$2} END{print v"."p"."s}' kernel/Makefile)"
+          test "$srcver" = "5.10.214"
+          {
+            echo "source_repository=$SOURCE_REPOSITORY"
+            echo "source_commit=$actual"
+            echo "submodule_gitlink=$gitlink"
+            echo "kernel_version=$srcver"
+            echo "defconfig=$KERNEL_DEFCONFIG"
+            echo "defconfig_sha256=$(sha256sum "kernel/$KERNEL_DEFCONFIG" | awk '{print $1}')"
+            echo "copying_sha256=$(sha256sum kernel/COPYING | awk '{print $1}')"
+          } | tee build-output/source-info.txt
+          printf '%s\n' "$srcver" > build-output/kernel.version
+          {
+            echo "clang_version=$(clang --version | sed -n '1p')"
+            echo "--- clang --version ---"
+            clang --version
+            echo "--- aarch64-linux-gnu-gcc --version ---"
+            aarch64-linux-gnu-gcc --version
+            echo "--- aarch64-linux-gnu-ld --version ---"
+            aarch64-linux-gnu-ld --version | sed -n '1p'
+            echo "--- ccache --version ---"
+            ccache --version | sed -n '1p'
+            echo "--- make --version ---"
+            make --version | sed -n '1p'
+            echo "--- python3 --version ---"
+            python3 --version
+            echo "--- clang archive sha256 ---"
+            cat "$RUNNER_TEMP/clang-archive-sha256.txt"
+          } > build-output/toolchain-info.txt
+          clang --version | sed -n '1p' > build-output/compiler-version.txt
+          cat build-output/source-info.txt
+
+      - name: Build unmodified pinned baseline before branding
+        run: |
+          set -Eeuo pipefail
           set -o pipefail
           cd kernel
-          make O=out rosemary_defconfig
-          make O=out -j"$(nproc)" Image.gz-dtb 2>&1 | tee ../build.log
-          test -s out/arch/arm64/boot/Image.gz-dtb
-          cp out/.config ../kernel.config
-          cp out/arch/arm64/boot/Image.gz-dtb ../Image.gz-dtb
+          MAKE_ARGS=(O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "CC=ccache clang" CLANG_TRIPLE=aarch64-linux-gnu-)
+          make "${MAKE_ARGS[@]}" rosemary_defconfig 2>&1 | tee ../build-output/baseline-config.log
+          make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee -a ../build-output/baseline-config.log
+          cp out/.config ../build-output/baseline.config
+          grep -q '^CONFIG_LOCALVERSION="-Genesis"$' ../build-output/baseline.config
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz-dtb 2>&1 | tee ../build-output/baseline-build.log
+          cp out/include/config/kernel.release ../build-output/baseline.kernel.release
+          kv="$(cat ../build-output/kernel.version)"
+          test "$(cat ../build-output/baseline.kernel.release)" = "$kv-Genesis"
+          for f in out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image.gz-dtb out/arch/arm64/boot/dts/mediatek/mt6785.dtb out/arch/arm64/boot/dts/mediatek/rosemary.dtb; do
+            test -s "$f"
+          done
+          {
+            sha256sum \
+              out/arch/arm64/boot/Image \
+              out/arch/arm64/boot/Image.gz \
+              out/arch/arm64/boot/Image.gz-dtb \
+              out/arch/arm64/boot/dts/mediatek/mt6785.dtb \
+              out/arch/arm64/boot/dts/mediatek/rosemary.dtb
+            echo "baseline_release=$(cat out/include/config/kernel.release)"
+          } | tee ../build-output/baseline-checksums.txt
 
-      - name: Record artifact hashes
-        if: always()
+      - name: Apply NBKERNEL localversion and rebuild only after baseline success
         run: |
-          { sha256sum Image.gz-dtb 2>/dev/null || true; sha256sum kernel.config 2>/dev/null || true; } | tee artifact-sha256.txt
+          set -Eeuo pipefail
+          set -o pipefail
+          cd kernel
+          MAKE_ARGS=(O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "CC=ccache clang" CLANG_TRIPLE=aarch64-linux-gnu-)
+          scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
+          make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee ../build-output/branding-config.log
+          cp out/.config ../build-output/kernel.config
+          grep -q '^CONFIG_LOCALVERSION="-NBKERNEL"$' ../build-output/kernel.config
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz-dtb 2>&1 | tee ../build-output/build.log
+          kv="$(cat ../build-output/kernel.version)"
+          test "$(cat out/include/config/kernel.release)" = "$kv-NBKERNEL"
+          for f in out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image.gz-dtb out/arch/arm64/boot/dts/mediatek/mt6785.dtb out/arch/arm64/boot/dts/mediatek/rosemary.dtb; do
+            test -s "$f"
+          done
+          cp out/arch/arm64/boot/Image ../build-output/Image
+          cp out/arch/arm64/boot/Image.gz ../build-output/Image.gz
+          cp out/arch/arm64/boot/Image.gz-dtb ../build-output/Image.gz-dtb
+          mkdir -p ../build-output/dtbs
+          cp out/arch/arm64/boot/dts/mediatek/mt6785.dtb ../build-output/dtbs/mt6785.dtb
+          cp out/arch/arm64/boot/dts/mediatek/rosemary.dtb ../build-output/dtbs/rosemary.dtb
+          cp out/.config ../build-output/kernel.config
+          cp out/System.map ../build-output/System.map
+          cp out/include/config/kernel.release ../build-output/kernel.release
+          strings ../build-output/Image | grep -m1 "Linux version ${kv}-NBKERNEL" > ../build-output/image-version.txt || true
+          test -s ../build-output/image-version.txt
+          if cmp -s ../build-output/Image.gz ../build-output/Image.gz-dtb; then
+            echo "payload_equals_image_gz=yes (no appended DTB bytes in Image.gz-dtb)" | tee ../build-output/payload-comparison.txt
+          else
+            echo "payload_equals_image_gz=no (Image.gz-dtb differs from Image.gz)" | tee ../build-output/payload-comparison.txt
+          fi
+          date -u +%Y-%m-%dT%H:%M:%SZ > ../build-output/build-timestamp.txt
+          cat > ../build-output/build-command.txt <<'EOF'
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- rosemary_defconfig
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) Image.gz-dtb
+          # baseline built and verified first; then:
+          scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) Image.gz-dtb
+          EOF
+          sha256sum \
+            ../build-output/Image \
+            ../build-output/Image.gz \
+            ../build-output/Image.gz-dtb \
+            ../build-output/dtbs/mt6785.dtb \
+            ../build-output/dtbs/rosemary.dtb \
+            ../build-output/kernel.config \
+            ../build-output/System.map | tee ../build-output/build-output-sha256.txt
 
-      - name: Upload diagnostics (not flashable)
+      - name: Upload build outputs and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NBKERNEL-5.10-build-${{ github.run_number }}
+          path: build-output/**
           if-no-files-found: warn
+          retention-days: 14
+
+  package-recovery:
+    name: Validate and package recovery ZIP (no phone)
+    needs: [packaging-tests, build-legacy]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout NBKERNEL repository
+        uses: actions/checkout@v4
+
+      - name: Download exact build outputs from build-legacy
+        uses: actions/download-artifact@v4
+        with:
+          name: NBKERNEL-5.10-build-${{ github.run_number }}
+          path: build-download
+
+      - name: Locate downloaded build directory
+        id: locate
+        run: |
+          set -Eeuo pipefail
+          image_path="$(find build-download -type f -name Image.gz-dtb -print -quit)"
+          test -n "$image_path"
+          build_dir="$(dirname "$image_path")"
+          test -s "$build_dir/kernel.config"
+          test -s "$build_dir/build.log"
+          test -s "$build_dir/dtbs/rosemary.dtb"
+          test -s "$build_dir/dtbs/mt6785.dtb"
+          test -s "$build_dir/kernel.release"
+          test -s "$build_dir/build-timestamp.txt"
+          test "$(cat "$build_dir/kernel.release")" = "5.10.214-NBKERNEL"
+          echo "build_dir=$build_dir" >> "$GITHUB_OUTPUT"
+          find "$build_dir" -maxdepth 3 -type f -printf '%P\n' | sort
+
+      - name: Fetch and verify pinned AnyKernel3 template
+        run: bash packaging/scripts/fetch-anykernel3.sh ak3
+
+      - name: Build and validate recovery ZIP and dist artifacts
+        env:
+          NBKERNEL_TELEGRAM_CHANNEL: ${{ vars.NBKERNEL_TELEGRAM_CHANNEL }}
+        run: |
+          set -Eeuo pipefail
+          set -o pipefail
+          build_dir="${{ steps.locate.outputs.build_dir }}"
+          python3 packaging/scripts/package.py build \
+            --build-dir "$build_dir" \
+            --ak3-dir ak3 \
+            --overlay-dir packaging/anykernel \
+            --dist-dir dist \
+            --workdir "$RUNNER_TEMP" \
+            --source-commit "2c84baa27eb6131c0314d4494f57980c12c0c5e8" \
+            --kernel-release "$(cat "$build_dir/kernel.release")" \
+            --kernel-version "$(cat "$build_dir/kernel.version")" \
+            --defconfig "arch/arm64/configs/rosemary_defconfig" \
+            --compiler "$(cat "$build_dir/compiler-version.txt")" \
+            --cross-compile "aarch64-linux-gnu-" \
+            --toolchain-details "$(tr '\n' ';' < "$build_dir/toolchain-info.txt")" \
+            --build-command "$(tr '\n' ';' < "$build_dir/build-command.txt")" \
+            --build-timestamp "$(cat "$build_dir/build-timestamp.txt")" \
+            --ak3-commit "41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1" \
+            --ak3-tarball-sha256 "792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2" \
+            2>&1 | tee package.log
+
+      - name: Explicitly re-verify ZIP, checksums, and dist layout
+        run: |
+          set -Eeuo pipefail
+          set -o pipefail
+          release="$(cat dist/kernel.release)"
+          zip_path="dist/NBKERNEL-rosemary-5.10-${release}-recovery.zip"
+          payload_sha="$(sha256sum dist/Image.gz-dtb | awk '{print $1}')"
+          test -s "$zip_path"
+          python3 packaging/scripts/package.py validate-zip "$zip_path" \
+            --expected-payload-sha256 "$payload_sha" \
+            --expected-release "$release" 2>&1 | tee -a package.log
+          python3 packaging/scripts/package.py verify-checksums --dir dist --file SHA256SUMS 2>&1 | tee -a package.log
+          (cd dist && sha256sum -c SHA256SUMS) 2>&1 | tee -a package.log
+          unzip -t "$zip_path" 2>&1 | tee -a package.log
+          echo "== ZIP entries ==" | tee -a package.log
+          unzip -Z1 "$zip_path" | tee -a package.log
+          echo "== Dist files ==" | tee -a package.log
+          find dist -type f -printf '%P %s bytes\n' | sort | tee -a package.log
+          echo "== BUILD_INFO.txt ==" | tee -a package.log
+          cat dist/BUILD_INFO.txt | tee -a package.log
+
+      - name: Upload validated recovery ZIP and all dist artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBKERNEL-rosemary-5.10-recovery-${{ github.run_number }}
           path: |
-            Image.gz-dtb
-            kernel.config
-            build.log
-            source-info.txt
-            artifact-sha256.txt
+            dist/**
+            package.log
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload package job log even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBKERNEL-5.10-package-log-${{ github.run_number }}
+          path: package.log
+          if-no-files-found: warn
           retention-days: 14
