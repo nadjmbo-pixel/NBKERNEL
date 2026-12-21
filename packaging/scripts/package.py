@@ -28,6 +28,16 @@ PINNED_AK3_LICENSE_SHA256 = "df6f65da47d459fdf2a2ef0eadb34f37d838befc91352b64a84
 PINNED_AK3_UPDATE_BINARY_SHA256 = "cf3ebe7183d5e3f25e9215cde7ef9dd956e836232a70f2a671891ab4889c7e7d"
 PINNED_AK3_AK3CORE_SHA256 = "0544478d92865e2f16aab00676de475af8bbbb0abecea738716f4aea3f484c9b"
 
+PINNED_KSU_REPO = "https://github.com/tiann/KernelSU"
+PINNED_KSU_TAG = "v3.3.2"
+PINNED_KSU_COMMIT = "fdd2012b811825045f757d6dc502707558f140f7"
+PINNED_KSU_COMMIT_COUNT = 2767
+PINNED_KSU_VERSION = 30000 + PINNED_KSU_COMMIT_COUNT
+PINNED_KSU_TARBALL_SHA256 = "c0353b8e77ac24b80dc8cc6ef2c6f3210b3b753d25dd54a769ffd27650578a05"
+PINNED_KSU_LICENSE_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+PINNED_KSU_KERNEL_LICENSE_SHA256 = "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+PINNED_KSU_MANAGER_PACKAGE = "me.weishu.kernelsu"
+
 PINNED_SOURCE_COMMIT = "2c84baa27eb6131c0314d4494f57980c12c0c5e8"
 PINNED_SOURCE_REPO = "https://github.com/Youffx/android_kernel_xiaomi_mt6785_5.10"
 PINNED_DEFCONFIG = "arch/arm64/configs/rosemary_defconfig"
@@ -50,6 +60,7 @@ ALLOWED_TOP_LEVEL = {
     "LICENSE",
     "anykernel.sh",
     "nbk-preflight.sh",
+    "nbk-backup.sh",
     "banner",
     "version",
     "Image.gz-dtb",
@@ -214,6 +225,281 @@ def parse_image(path: Path, kind: str) -> dict:
     }
 
 
+def _validate_fdt_bytes(data: bytes, label: str) -> dict:
+    if len(data) < 40:
+        die(f"{label}: FDT too small ({len(data)} bytes)")
+    magic, totalsize, off_struct, off_strings, off_rsv, version, last_comp = struct.unpack(
+        ">IIIIIII", data[:28]
+    )
+    if magic != 0xD00DFEED:
+        die(f"{label}: bad FDT magic 0x{magic:08x}")
+    if totalsize != len(data):
+        die(f"{label}: FDT totalsize {totalsize} != {len(data)}")
+    if version < 16 or last_comp > version:
+        die(f"{label}: unsupported FDT version {version}/{last_comp}")
+    if not (40 <= off_struct < totalsize) or not (40 <= off_strings <= totalsize):
+        die(f"{label}: invalid FDT offsets")
+    if off_rsv < 40 or off_rsv + 16 > totalsize:
+        die(f"{label}: invalid FDT memory reservation offset")
+    return {"size": len(data), "version": version}
+
+
+def parse_dtbo_table(data: bytes, label: str) -> list:
+    """Validate a big-endian DTBO table and return contained FDT summaries."""
+    if len(data) < 32:
+        die(f"{label}: DTBO table too small")
+    magic, total_size, header_size, entry_size, count, entries_offset, page_size = struct.unpack(
+        ">IIIIIII", data[:28]
+    )
+    if magic != 0xD7B7AB1E:
+        die(f"{label}: bad DTBO table magic 0x{magic:08x}")
+    if total_size < 32 or total_size > len(data):
+        die(f"{label}: DTBO total_size {total_size} invalid for {len(data)} bytes")
+    if header_size < 32 or header_size > total_size:
+        die(f"{label}: invalid DTBO header_size {header_size}")
+    if entry_size < 32:
+        die(f"{label}: invalid DTBO entry_size {entry_size}")
+    if count == 0 or count > 64:
+        die(f"{label}: unsupported DTBO entry count {count}")
+    if entries_offset < header_size or entries_offset + entry_size * count > total_size:
+        die(f"{label}: DTBO entries exceed table bounds")
+    if page_size != 0 and (page_size & (page_size - 1)) != 0:
+        die(f"{label}: invalid DTBO page_size {page_size}")
+    entries = []
+    for i in range(count):
+        off = entries_offset + i * entry_size
+        dt_size, dt_offset, dt_id, dt_rev, _custom = struct.unpack(">IIIII", data[off : off + 20])
+        if dt_size < 40 or dt_offset < header_size or dt_offset + dt_size > total_size:
+            die(f"{label}: DTBO entry {i} has invalid size/offset ({dt_size}/{dt_offset})")
+        fdt = _validate_fdt_bytes(data[dt_offset : dt_offset + dt_size], f"{label}: DTBO entry {i}")
+        entries.append({"id": dt_id, "revision": dt_rev, "offset": dt_offset, **fdt})
+    return entries
+
+
+def parse_boot_image(path: Path) -> dict:
+    """Structurally validate an Android boot v2 image without modifying it."""
+    if not path.is_file() or path.stat().st_size == 0:
+        die(f"boot image missing or empty: {path}")
+    data = path.read_bytes()
+    if len(data) < 1660:
+        die(f"{path}: too small for Android boot v2 header")
+    if data[:8] != b"ANDROID!":
+        die(f"{path}: missing ANDROID! magic")
+    u32 = lambda off: struct.unpack_from("<I", data, off)[0]
+    u64 = lambda off: struct.unpack_from("<Q", data, off)[0]
+    kernel_size, kernel_addr = u32(8), u32(12)
+    ramdisk_size, ramdisk_addr = u32(16), u32(20)
+    second_size = u32(24)
+    page_size, header_version = u32(36), u32(40)
+    header_size = u32(1644)
+    dtb_size, dtb_addr = u32(1648), u64(1652)
+    if header_version != 2:
+        die(f"{path}: expected Android boot header_version 2, found {header_version}")
+    if page_size < 2048 or page_size > 65536 or (page_size & (page_size - 1)) != 0:
+        die(f"{path}: invalid boot page_size {page_size}")
+    if header_size < 1660 or header_size > page_size:
+        die(f"{path}: invalid boot header_size {header_size}")
+    if kernel_size == 0 or ramdisk_size == 0:
+        die(f"{path}: boot image must contain kernel and ramdisk")
+    if second_size != 0:
+        die(f"{path}: unexpected boot second stage size {second_size}")
+    page = lambda n: (n + page_size - 1) // page_size * page_size
+    kernel_off = page_size
+    ramdisk_off = kernel_off + page(kernel_size)
+    second_off = ramdisk_off + page(ramdisk_size)
+    dtb_off = second_off + page(second_size)
+    end = dtb_off + dtb_size
+    if end > len(data):
+        die(f"{path}: boot sections extend past end of file ({end} > {len(data)})")
+    kernel = data[kernel_off : kernel_off + kernel_size]
+    if kernel[:2] != b"\x1f\x8b":
+        die(f"{path}: boot kernel is not a gzip stream")
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        raw = dec.decompress(kernel) + dec.flush()
+    except zlib.error as exc:
+        die(f"{path}: boot kernel gzip decompression failed: {exc}")
+    if not dec.eof:
+        die(f"{path}: boot kernel gzip stream truncated")
+    validate_arm64_image_bytes(raw, f"{path}: boot kernel")
+    trailing = dec.unused_data
+    appended_dtbs = []
+    remaining = trailing
+    while remaining:
+        if len(remaining) < 40:
+            die(f"{path}: trailing non-FDT bytes in boot kernel")
+        magic, totalsize = struct.unpack(">II", remaining[:8])
+        if magic != 0xD00DFEED or totalsize < 40 or totalsize > len(remaining):
+            die(f"{path}: boot kernel trailing data is not a valid FDT")
+        appended_dtbs.append(_validate_fdt_bytes(remaining[:totalsize], f"{path}: appended FDT"))
+        remaining = remaining[totalsize:]
+    dtb_entries = []
+    if dtb_size:
+        dtb_data = data[dtb_off : dtb_off + dtb_size]
+        if dtb_data[:4] == b"\xd7\xb7\xab\x1e":
+            dtb_entries = parse_dtbo_table(dtb_data, f"{path}: header dtb section")
+        elif dtb_data[:4] == b"\xd0\x0d\xfe\xed":
+            dtb_entries = [_validate_fdt_bytes(dtb_data, f"{path}: header dtb section")]
+        else:
+            die(f"{path}: header dtb section is neither FDT nor DTBO table")
+    return {
+        "path": str(path),
+        "size": len(data),
+        "page_size": page_size,
+        "header_version": header_version,
+        "header_size": header_size,
+        "kernel_size": kernel_size,
+        "kernel_addr": kernel_addr,
+        "ramdisk_size": ramdisk_size,
+        "ramdisk_addr": ramdisk_addr,
+        "dtb_size": dtb_size,
+        "dtb_addr": dtb_addr,
+        "kernel_off": kernel_off,
+        "ramdisk_off": ramdisk_off,
+        "dtb_off": dtb_off,
+        "kernel_sha256": sha256_bytes(kernel),
+        "ramdisk_sha256": sha256_bytes(data[ramdisk_off : ramdisk_off + ramdisk_size]),
+        "dtb_sha256": sha256_bytes(data[dtb_off : dtb_off + dtb_size]) if dtb_size else "",
+        "kernel_image_size": len(raw),
+        "kernel_appended_dtb_count": len(appended_dtbs),
+        "header_dtb_entries": len(dtb_entries),
+        "dtbo_table": bool(dtb_size and data[dtb_off : dtb_off + 4] == b"\xd7\xb7\xab\x1e"),
+    }
+
+
+REQUIRED_Y_CONFIGS = [
+    "ANDROID_BINDER_IPC",
+    "ANDROID_BINDERFS",
+    "ASHMEM",
+    "TMPFS",
+    "EXT4_FS",
+    "EXT4_USE_FOR_EXT2",
+    "EXT4_FS_POSIX_ACL",
+    "EXT4_FS_SECURITY",
+    "FS_ENCRYPTION",
+    "FS_ENCRYPTION_INLINE_CRYPT",
+    "FS_VERITY",
+    "FS_VERITY_BUILTIN_SIGNATURES",
+    "FUSE_FS",
+    "OVERLAY_FS",
+    "QUOTA",
+    "QFMT_V2",
+    "QUOTA_TREE",
+    "QUOTA_NETLINK_INTERFACE",
+    "MD",
+    "BLK_DEV_DM",
+    "DM_VERITY",
+    "DM_VERITY_FEC",
+    "DM_CRYPT",
+    "DM_DEFAULT_KEY",
+    "DM_SNAPSHOT",
+    "DM_UEVENT",
+    "MODULES",
+    "MODULE_UNLOAD",
+    "MODVERSIONS",
+    "MODULE_SRCVERSION_ALL",
+    "KPROBES",
+    "KPROBE_EVENTS",
+    "KALLSYMS",
+    "KALLSYMS_ALL",
+    "DEBUG_KERNEL",
+    "HEADERS_INSTALL",
+    "PSI",
+    "CGROUP_FREEZER",
+    "CGROUP_BPF",
+    "PM_WAKELOCKS",
+    "PM_WAKELOCKS_GC",
+    "UNIX",
+    "PACKET",
+    "BRIDGE",
+    "XFRM_USER",
+    "XFRM_SUB_POLICY",
+    "INET_ESP",
+    "INET6_ESP",
+    "NET_KEY",
+    "VETH",
+    "TUN",
+    "NET_SCHED",
+    "NET_CLS_ACT",
+    "NF_CONNTRACK",
+    "NETFILTER_XTABLES",
+    "NF_NAT",
+    "IP_NF_IPTABLES",
+    "IP_NF_FILTER",
+    "IP_NF_MANGLE",
+    "IP_NF_NAT",
+    "IP_NF_TARGET_MASQUERADE",
+    "IP_NF_TARGET_REJECT",
+    "IP6_NF_IPTABLES",
+    "IP6_NF_FILTER",
+    "IP6_NF_MANGLE",
+    "IP6_NF_TARGET_REJECT",
+    "CRYPTO_AES",
+    "CRYPTO_XTS",
+    "CRYPTO_CTS",
+    "CRYPTO_CBC",
+    "CRYPTO_ECB",
+    "CRYPTO_CTR",
+    "CRYPTO_HMAC",
+    "CRYPTO_SHA512",
+    "CRYPTO_AES_ARM64",
+    "CRYPTO_AES_ARM64_CE",
+    "CRYPTO_AES_ARM64_CE_BLK",
+    "BLK_DEV_LOOP",
+    "USB_CONFIGFS_F_ACC",
+    "USB_CONFIGFS_F_AUDIO_SRC",
+    "USB_CONFIGFS_F_MIDI",
+    "KSU",
+    "KSU_DISABLE_MANAGER",
+    "KSU_DISABLE_POLICY",
+]
+
+
+def validate_kernel_config(path: Path) -> dict:
+    if not path.is_file() or path.stat().st_size == 0:
+        die(f"kernel config missing or empty: {path}")
+    text = path.read_text(encoding="utf-8", errors="replace")
+    values = {}
+    for line in text.splitlines():
+        m = re.match(r"^(CONFIG_[A-Z0-9_]+)=(.*)$", line)
+        if m:
+            values[m.group(1)] = m.group(2)
+    problems = []
+    if values.get("CONFIG_LOCALVERSION") != '"-NBKERNEL"':
+        problems.append(f"CONFIG_LOCALVERSION != \"-NBKERNEL\" (found {values.get('CONFIG_LOCALVERSION')!r})")
+    if values.get("CONFIG_ANDROID_BINDER_DEVICES") != '"binder,hwbinder,vndbinder"':
+        problems.append('CONFIG_ANDROID_BINDER_DEVICES must be "binder,hwbinder,vndbinder"')
+    if values.get("CONFIG_PM_WAKELOCKS_LIMIT") != "100":
+        problems.append(f"CONFIG_PM_WAKELOCKS_LIMIT != 100 (found {values.get('CONFIG_PM_WAKELOCKS_LIMIT')!r})")
+    if values.get("CONFIG_KSU") != "y":
+        problems.append(f"CONFIG_KSU must be =y (found {values.get('CONFIG_KSU')!r})")
+    for sym in REQUIRED_Y_CONFIGS:
+        if sym in ("KSU", "KSU_DISABLE_MANAGER", "KSU_DISABLE_POLICY"):
+            continue
+        if values.get(f"CONFIG_{sym}") != "y":
+            problems.append(f"CONFIG_{sym} must be =y (found {values.get(f'CONFIG_{sym}')!r})")
+    for sym in ("KSU_DEBUG", "KSU_DISABLE_MANAGER", "KSU_DISABLE_POLICY"):
+        if f"CONFIG_{sym}" in values:
+            problems.append(f"CONFIG_{sym} must remain unset/default n (found {values['CONFIG_' + sym]!r})")
+    if problems:
+        for pr in problems:
+            print(f"CONFIG ERROR: {pr}", file=sys.stderr)
+        die(f"effective kernel config validation failed with {len(problems)} problem(s)")
+    summary = {
+        "config": str(path),
+        "required_y_checked": len(REQUIRED_Y_CONFIGS) - 3,
+        "ksu": values.get("CONFIG_KSU"),
+        "localversion": values.get("CONFIG_LOCALVERSION"),
+        "binder_devices": values.get("CONFIG_ANDROID_BINDER_DEVICES"),
+    }
+    info(
+        "CONFIG VALID: "
+        f"required_y={summary['required_y_checked']} CONFIG_KSU={summary['ksu']} "
+        f"LOCALVERSION={summary['localversion']} BINDER_DEVICES={summary['binder_devices']}"
+    )
+    return summary
+
+
 def telegram_value_from_env() -> str:
     val = os.environ.get("NBKERNEL_TELEGRAM_CHANNEL", "").strip()
     if not val:
@@ -251,6 +537,7 @@ def version_text(release: str, source_commit: str, ak3_commit: str, defconfig: s
         f"Defconfig: {defconfig}\n"
         f"AnyKernel3: osm0sis/AnyKernel3 @ {ak3_commit}\n"
         "Package checks: passed (archive structure and host-side installer tests only)\n"
+        f"KernelSU: tiann/KernelSU @ {PINNED_KSU_TAG} ({PINNED_KSU_COMMIT}) version {PINNED_KSU_VERSION}\n"
         "Device boot test: NOT TESTED\n"
         "Hardware validation: NOT TESTED\n"
     )
@@ -295,11 +582,25 @@ def static_check_anykernel(text: str, label: str = "anykernel.sh") -> None:
         ". tools/ak3-core.sh;",
         '. "$AKHOME/nbk-preflight.sh";',
         "nbk_preflight;",
+        '. "$AKHOME/nbk-backup.sh";',
+        "nbk_backup_prepare;",
         "dump_boot;",
+        "nbk_backup_create;",
         "write_boot;",
     ]:
         if token not in lines:
             die(f"{label}: required installer line missing: {token}")
+    order = [
+        "nbk_preflight;",
+        '. "$AKHOME/nbk-backup.sh";',
+        "nbk_backup_prepare;",
+        "dump_boot;",
+        "nbk_backup_create;",
+        "write_boot;",
+    ]
+    positions = [lines.index(tok) for tok in order]
+    if positions != sorted(positions):
+        die(f"{label}: installer step order must be preflight -> backup_prepare -> dump_boot -> backup_create -> write_boot")
     code_lines = _non_comment_lines(text)
     for ln in code_lines:
         if re.match(r"^(reboot|fastboot|sideload|curl|wget|flash_generic|flash_boot|mkfs|wipe)\b", ln):
@@ -310,6 +611,31 @@ def static_check_anykernel(text: str, label: str = "anykernel.sh") -> None:
             die(f"{label}: installer script must not contain network URLs")
     if "device.name" in text and len(device_lines) != 1:
         die(f"{label}: unexpected device.name properties")
+
+
+def static_check_backup(text: str, label: str = "nbk-backup.sh") -> None:
+    for token in [
+        "nbk_backup_prepare()",
+        "nbk_backup_create()",
+        "nbk_backup_fail()",
+        "NBK_BACKUP_DIR",
+        "NBK_BACKUP_ROOT",
+        "BOOTIMG",
+        "sha256sum",
+        "cp ",
+        "abort ",
+        "Boot backup SHA-256:",
+    ]:
+        if token not in text:
+            die(f"{label}: expected backup token missing: {token}")
+    for ln in _non_comment_lines(text):
+        if re.match(r"^(reboot|fastboot|sideload|curl|wget|flash_generic|flash_boot|mkfs|wipe)\b", ln):
+            die(f"{label}: forbidden direct command in backup helper: {ln}")
+        if re.search(r"\bof=\$", ln):
+            die(f"{label}: backup helper must never write block devices: {ln}")
+    for scheme in ("http://", "https://"):
+        if scheme in text.lower():
+            die(f"{label}: backup helper must not contain network URLs")
 
 
 def static_check_preflight(text: str, label: str = "nbk-preflight.sh") -> None:
@@ -477,6 +803,7 @@ def validate_zip(
             "LICENSE",
             "anykernel.sh",
             "nbk-preflight.sh",
+            "nbk-backup.sh",
             "banner",
             "version",
             "Image.gz-dtb",
@@ -504,6 +831,8 @@ def validate_zip(
         static_check_anykernel(anyk, "ZIP:anykernel.sh")
         preflight = zf.read("nbk-preflight.sh").decode("utf-8")
         static_check_preflight(preflight, "ZIP:nbk-preflight.sh")
+        backup = zf.read("nbk-backup.sh").decode("utf-8")
+        static_check_backup(backup, "ZIP:nbk-backup.sh")
         validate_banner_text(zf.read("banner").decode("utf-8"))
         validate_version_text(zf.read("version").decode("utf-8"), expected_release)
 
@@ -595,10 +924,12 @@ def build_package(args: argparse.Namespace) -> None:
     validate_ak3_dir(ak3_dir)
     overlay_anyk = overlay_dir / "anykernel.sh"
     overlay_pre = overlay_dir / "nbk-preflight.sh"
-    if not overlay_anyk.is_file() or not overlay_pre.is_file():
+    overlay_bak = overlay_dir / "nbk-backup.sh"
+    if not overlay_anyk.is_file() or not overlay_pre.is_file() or not overlay_bak.is_file():
         die(f"overlay files missing in {overlay_dir}")
     static_check_anykernel(overlay_anyk.read_text(encoding="utf-8"), "overlay:anykernel.sh")
     static_check_preflight(overlay_pre.read_text(encoding="utf-8"), "overlay:nbk-preflight.sh")
+    static_check_backup(overlay_bak.read_text(encoding="utf-8"), "overlay:nbk-backup.sh")
 
     banner = banner_text()
     validate_banner_text(banner)
@@ -615,6 +946,7 @@ def build_package(args: argparse.Namespace) -> None:
         shutil.copy2(ak3_dir / "LICENSE", staging / "LICENSE")
         shutil.copy2(overlay_anyk, staging / "anykernel.sh")
         shutil.copy2(overlay_pre, staging / "nbk-preflight.sh")
+        shutil.copy2(overlay_bak, staging / "nbk-backup.sh")
         (staging / "banner").write_text(banner, encoding="utf-8", newline="\n")
         (staging / "version").write_text(version, encoding="utf-8", newline="\n")
         shutil.copyfile(build_dir / "Image.gz-dtb", staging / "Image.gz-dtb")
@@ -623,6 +955,7 @@ def build_package(args: argparse.Namespace) -> None:
         (staging / "LICENSE").chmod(0o644)
         (staging / "anykernel.sh").chmod(0o644)
         (staging / "nbk-preflight.sh").chmod(0o644)
+        (staging / "nbk-backup.sh").chmod(0o644)
         (staging / "banner").chmod(0o644)
         (staging / "version").chmod(0o644)
         (staging / "Image.gz-dtb").chmod(0o644)
@@ -705,6 +1038,13 @@ def build_package(args: argparse.Namespace) -> None:
             "image-version.txt",
             "payload-comparison.txt",
             "build-output-sha256.txt",
+            "env-info.txt",
+            "kernelsu-fetch.log",
+            "kernelsu-integrate.log",
+            "config-merge.log",
+            "config-validation.log",
+            "kernelsu-build-evidence.txt",
+            "image-layout-validation.txt",
         ]:
             if (build_dir / extra_log).is_file() and (build_dir / extra_log).stat().st_size > 0:
                 copy_file_checked(build_dir / extra_log, dist_dir / extra_log, 0o644)
@@ -731,6 +1071,15 @@ def build_package(args: argparse.Namespace) -> None:
             f"ak3_commit={args.ak3_commit}",
             f"ak3_tarball_sha256={args.ak3_tarball_sha256}",
             f"ak3_license_sha256={PINNED_AK3_LICENSE_SHA256}",
+            f"kernelsu_repository={PINNED_KSU_REPO}",
+            f"kernelsu_tag={PINNED_KSU_TAG}",
+            f"kernelsu_commit={PINNED_KSU_COMMIT}",
+            f"kernelsu_commit_count={PINNED_KSU_COMMIT_COUNT}",
+            f"kernelsu_version={PINNED_KSU_VERSION}",
+            f"kernelsu_tarball_sha256={PINNED_KSU_TARBALL_SHA256}",
+            f"kernelsu_license_sha256={PINNED_KSU_LICENSE_SHA256}",
+            f"kernelsu_kernel_license_sha256={PINNED_KSU_KERNEL_LICENSE_SHA256}",
+            f"kernelsu_manager_package={PINNED_KSU_MANAGER_PACKAGE}",
             f"payload_file=Image.gz-dtb",
             f"payload_sha256={payload_sha}",
             f"payload_size_bytes={payload_info['size']}",
@@ -748,6 +1097,7 @@ def build_package(args: argparse.Namespace) -> None:
             "package_checks_status=PACKAGE CHECKS PASSED",
             "device_boot_test=NOT TESTED",
             "hardware_validation=NOT TESTED",
+            "kernelsu_runtime_validation=NOT TESTED",
             "phone_flashed_or_modified=no",
         ]
         (dist_dir / "BUILD_INFO.txt").write_text("\n".join(build_info_lines) + "\n", encoding="utf-8", newline="\n")
@@ -835,6 +1185,12 @@ def main() -> None:
     p_ak3 = sub.add_parser("validate-ak3", help="verify pinned upstream AnyKernel3 template files")
     p_ak3.add_argument("--ak3-dir", required=True)
 
+    p_boot = sub.add_parser("validate-boot", help="structurally validate an Android boot v2 image (read-only)")
+    p_boot.add_argument("path")
+
+    p_cfg = sub.add_parser("validate-config", help="validate effective NBKERNEL kernel .config")
+    p_cfg.add_argument("config")
+
     p_build = sub.add_parser("build", help="build and validate recovery ZIP + dist artifacts")
     p_build.add_argument("--build-dir", required=True)
     p_build.add_argument("--ak3-dir", required=True)
@@ -880,6 +1236,18 @@ def main() -> None:
     elif args.cmd == "validate-ak3":
         validate_ak3_dir(Path(args.ak3_dir).resolve())
         info("pinned AnyKernel3 template files verified")
+    elif args.cmd == "validate-config":
+        validate_kernel_config(Path(args.config))
+    elif args.cmd == "validate-boot":
+        bs = parse_boot_image(Path(args.path))
+        info(
+            "BOOT VALID: "
+            + " ".join(f"{k}={bs[k]}" for k in [
+                "page_size", "header_version", "kernel_size", "ramdisk_size", "dtb_size",
+                "kernel_image_size", "kernel_appended_dtb_count", "header_dtb_entries", "dtbo_table",
+            ])
+            + f" kernel_sha256={bs['kernel_sha256']} ramdisk_sha256={bs['ramdisk_sha256']} dtb_sha256={bs['dtb_sha256']}"
+        )
     elif args.cmd == "build":
         build_package(args)
     elif args.cmd == "validate-zip":

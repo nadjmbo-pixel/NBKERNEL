@@ -50,16 +50,23 @@ PATCH_VBMETA_FLAG=0;
 . "$AKHOME/nbk-preflight.sh";
 nbk_preflight;
 
+# Select and verify a persistent backup directory before unpacking/writing.
+. "$AKHOME/nbk-backup.sh";
+nbk_backup_prepare;
+
 ui_print " ";
 ui_print "NBKERNEL installer (experimental)";
 ui_print "WARNING: This is an experimental Linux 5.10 kernel. Compilation and package tests do NOT prove that it boots on rosemary.";
-ui_print "This installer does NOT back up your boot partition. Keep a verified matching stock boot image and a working recovery/fastboot rollback path before installing.";
+ui_print "A raw backup of the active boot image will be written to persistent storage and verified BEFORE replacement. Keep a verified matching stock boot image and a working recovery/fastboot rollback path before installing.";
 ui_print "Only the active boot slot is targeted. Ramdisk contents are preserved; dtbo, vbmeta, userdata and other partitions are not modified.";
 ui_print " ";
 
 # Unpack existing boot image, preserve its ramdisk, replace only the kernel,
 # and repack the boot image. No ramdisk patches are applied.
 dump_boot;
+
+# Back up the exact unpacked boot image and verify its SHA-256 before any write.
+nbk_backup_create;
 
 # Repack ramdisk unchanged and write the boot image through AK3 flash_boot.
 # write_boot also calls flash_generic for dtbo/vendor_dlkm/system_dlkm, but no
@@ -69,5 +76,6 @@ write_boot;
 ui_print " ";
 ui_print "NBKERNEL kernel installation finished.";
 ui_print "The device has NOT been rebooted automatically. Reboot manually only after reviewing the result.";
-ui_print "If the device does not boot, restore your verified matching stock boot image for the active slot.";
+ui_print "Backup was stored at: ${NBK_BACKUP_ROOT:-unknown}";
+ui_print "If the device does not boot, restore your verified backup or matching stock boot image for the active slot.";
 ## end boot install

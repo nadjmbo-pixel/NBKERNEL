@@ -18,6 +18,13 @@ env:
   PINNED_AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
   PINNED_AK3_TARBALL_SHA256: 792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2
   KERNEL_DEFCONFIG: arch/arm64/configs/rosemary_defconfig
+  CONFIG_FRAGMENT: packaging/configs/rosemary-android.config
+  PINNED_KSU_REPO: https://github.com/tiann/KernelSU
+  PINNED_KSU_TAG: v3.3.2
+  PINNED_KSU_COMMIT: fdd2012b811825045f757d6dc502707558f140f7
+  PINNED_KSU_COMMIT_COUNT: "2767"
+  PINNED_KSU_VERSION: "32767"
+  PINNED_KSU_TARBALL_SHA256: c0353b8e77ac24b80dc8cc6ef2c6f3210b3b753d25dd54a769ffd27650578a05
 
 jobs:
   packaging-tests:
@@ -123,6 +130,43 @@ jobs:
           clang --version | sed -n '1p' > build-output/compiler-version.txt
           cat build-output/source-info.txt
 
+      - name: Record runner environment and pinned tool versions
+        run: |
+          set -Eeuo pipefail
+          {
+            echo "runner_os=$RUNNER_OS"
+            echo "runner_arch=$RUNNER_ARCH"
+            echo "runner_image=$ImageOS"
+            echo "uname=$(uname -a)"
+            echo "nproc=$(nproc)"
+            echo "os_release=$(grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release | tr '\n' ';')"
+            echo "git=$(git --version)"
+            echo "make=$(make --version | sed -n '1p')"
+            echo "clang=$(clang --version | sed -n '1p')"
+            echo "ld.lld=$(ld.lld --version | sed -n '1p')"
+            echo "llvm-ar=$(llvm-ar --version | sed -n '1p')"
+            echo "python3=$(python3 --version)"
+            echo "curl=$(curl --version | sed -n '1p')"
+            echo "bc=$(bc --version | sed -n '1p')"
+            echo "bison=$(bison --version | sed -n '1p')"
+            echo "flex=$(flex --version | sed -n '1p')"
+            echo "config_fragment=$CONFIG_FRAGMENT"
+            echo "config_fragment_sha256=$(sha256sum "$CONFIG_FRAGMENT" | awk '{print $1}')"
+            echo "kernelsu_repo=$PINNED_KSU_REPO"
+            echo "kernelsu_tag=$PINNED_KSU_TAG"
+            echo "kernelsu_commit=$PINNED_KSU_COMMIT"
+            echo "kernelsu_commit_count=$PINNED_KSU_COMMIT_COUNT"
+            echo "kernelsu_version=$PINNED_KSU_VERSION"
+            echo "kernelsu_tarball_sha256=$PINNED_KSU_TARBALL_SHA256"
+          } | tee build-output/env-info.txt
+
+      - name: Fetch and verify pinned official KernelSU v3.3.2 with full history
+        run: |
+          set -Eeuo pipefail
+          test ! -e "$GITHUB_WORKSPACE/KernelSU"
+          bash packaging/scripts/fetch-kernelsu.sh "$GITHUB_WORKSPACE/KernelSU" 2>&1 | tee build-output/kernelsu-fetch.log
+          python3 packaging/scripts/integrate-kernelsu.py             --ksu-dir "$GITHUB_WORKSPACE/KernelSU" --validate-ksu-only 2>&1 | tee -a build-output/kernelsu-fetch.log
+
       - name: Build unmodified pinned baseline before branding
         run: |
           set -Eeuo pipefail
@@ -154,17 +198,29 @@ jobs:
             echo "baseline_release=$(cat out/include/config/kernel.release)"
           } | tee ../build-output/baseline-checksums.txt
 
-      - name: Apply NBKERNEL localversion and rebuild only after baseline success
+      - name: Integrate pinned official KernelSU hooks after clean baseline
+        run: |
+          set -Eeuo pipefail
+          python3 packaging/scripts/integrate-kernelsu.py             --kernel-dir kernel --ksu-dir "$GITHUB_WORKSPACE/KernelSU" 2>&1 | tee build-output/kernelsu-integrate.log
+          # Re-run in check-only mode to prove deterministic idempotence.
+          python3 packaging/scripts/integrate-kernelsu.py             --kernel-dir kernel --ksu-dir "$GITHUB_WORKSPACE/KernelSU" --check-only 2>&1 | tee -a build-output/kernelsu-integrate.log
+          test -L kernel/drivers/kernelsu
+          test "$(grep -c '^obj-\$(CONFIG_KSU) += kernelsu/$' kernel/drivers/Makefile)" = "1"
+          test "$(grep -c '^source "drivers/kernelsu/Kconfig"$' kernel/drivers/Kconfig)" = "1"
+
+      - name: Apply NBKERNEL Android config + localversion and rebuild only after baseline success
         run: |
           set -Eeuo pipefail
           set -o pipefail
           cd kernel
           export LOCALVERSION=""
           MAKE_ARGS=(O=out ARCH=arm64 LLVM=1 LLVM_IAS=1)
+          scripts/kconfig/merge_config.sh -m -O out out/.config "../$CONFIG_FRAGMENT" 2>&1 | tee ../build-output/config-merge.log
           scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
           make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee ../build-output/branding-config.log
           cp out/.config ../build-output/kernel.config
           grep -q '^CONFIG_LOCALVERSION="-NBKERNEL"$' ../build-output/kernel.config
+          python3 ../packaging/scripts/package.py validate-config ../build-output/kernel.config 2>&1 | tee ../build-output/config-validation.log
           make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz-dtb 2>&1 | tee ../build-output/build.log
           kv="$(cat ../build-output/kernel.version)"
           branded_release="$(cat out/include/config/kernel.release)"
@@ -189,6 +245,63 @@ jobs:
           else
             echo "payload_equals_image_gz=no (Image.gz-dtb differs from Image.gz)" | tee ../build-output/payload-comparison.txt
           fi
+          # KernelSU build evidence: pinned full history -> version 32767, preinit runner built, symbols linked.
+          grep -q -- '-- KernelSU version: 32767' ../build-output/build.log
+          grep -q -- '-- KernelSU: Git repo detected at' ../build-output/build.log
+          grep -q -- '-- KernelSU Manager package name: me.weishu.kernelsu' ../build-output/build.log
+          ! grep -q 'KSU_GIT_VERSION not defined' ../build-output/build.log
+          ! grep -q 'preinit disabled' ../build-output/build.log
+          test -s out/usr/include/linux/unistd.h
+          test -s out/drivers/kernelsu/preinit/runner.elf
+          grep -qE ' [tT] (kernelsu_init|kernelsu_init_early)$' out/System.map
+          strings ../build-output/Image | grep -q 'welcome to KernelSU version'
+          strings ../build-output/Image | grep -q 'me.weishu.kernelsu'
+          {
+            echo "kernelsu_version_line=$(grep -m1 -- '-- KernelSU version:' ../build-output/build.log)"
+            echo "kernelsu_repo_line=$(grep -m1 -- '-- KernelSU: Git repo detected at' ../build-output/build.log)"
+            echo "kernelsu_manager_line=$(grep -m1 -- '-- KernelSU Manager package name:' ../build-output/build.log)"
+            echo "kernelsu_preinit_runner_sha256=$(sha256sum out/drivers/kernelsu/preinit/runner.elf | awk '{print $1}')"
+            echo "kernelsu_system_map_symbols=$(grep -cE ' [tT] (ksu_|kernelsu_)' out/System.map)"
+            echo "kernelsu_config=$(grep '^CONFIG_KSU=' ../build-output/kernel.config)"
+          } | tee ../build-output/kernelsu-build-evidence.txt
+
+          # Validate ARM64 Image, DTB, and a synthetic Android boot v2 + DTBO table
+          # fixture assembled from the real built outputs (structural only; no device).
+          python3 ../packaging/scripts/package.py validate-image ../build-output/Image --kind image | tee ../build-output/image-layout-validation.txt
+          python3 ../packaging/scripts/package.py validate-image ../build-output/Image.gz-dtb --kind image-gz-dtb | tee -a ../build-output/image-layout-validation.txt
+          python3 ../packaging/scripts/package.py validate-dtb ../build-output/dtbs/mt6785.dtb | tee -a ../build-output/image-layout-validation.txt
+          python3 ../packaging/scripts/package.py validate-dtb ../build-output/dtbs/rosemary.dtb | tee -a ../build-output/image-layout-validation.txt
+          python3 - ../build-output/boot-fixture.img ../build-output/Image.gz-dtb ../build-output/dtbs/rosemary.dtb <<'PY'
+          import gzip, hashlib, struct, sys
+          from pathlib import Path
+          out_path = Path(sys.argv[1])
+          kernel = Path(sys.argv[2]).read_bytes()
+          overlay = Path(sys.argv[3]).read_bytes()
+          assert kernel[:2] == b'\x1f\x8b' and overlay[:4] == b'\xd0\x0d\xfe\xed'
+          ramdisk = gzip.compress(b'NBKERNEL CI boot fixture ramdisk', mtime=0)
+          page = 2048
+          pg = lambda n: (n + page - 1) // page * page
+          dtbo = struct.pack('>IIIIIII', 0xD7B7AB1E, 64 + len(overlay), 32, 32, 1, 32, 0) + b'\0' * 4
+          dtbo += struct.pack('>IIIII', len(overlay), 64, 0, 0, 0) + b'\0' * 12 + overlay
+          hdr = bytearray(page)
+          struct.pack_into('<8sIIIIII', hdr, 0, b'ANDROID!', len(kernel), 0x40080000, len(ramdisk), 0x47c80000, 0, 0)
+          struct.pack_into('<II', hdr, 32, 0x4bc80000, page)
+          struct.pack_into('<I', hdr, 40, 2)
+          struct.pack_into('<I', hdr, 44, 0x18000189)
+          struct.pack_into('<I', hdr, 1644, 1660)
+          struct.pack_into('<I', hdr, 1648, len(dtbo))
+          struct.pack_into('<Q', hdr, 1652, 0x4bc80000)
+          img = bytes(hdr) + kernel + b'\0' * (pg(len(kernel)) - len(kernel))
+          img += ramdisk + b'\0' * (pg(len(ramdisk)) - len(ramdisk)) + dtbo
+          out_path.write_bytes(img)
+          Path(str(out_path) + '.ramdisk.sha256').write_text(hashlib.sha256(ramdisk).hexdigest() + '\n')
+          PY
+          python3 ../packaging/scripts/package.py validate-boot ../build-output/boot-fixture.img 2>&1 | tee -a ../build-output/image-layout-validation.txt
+          grep -q 'dtbo_table=True' ../build-output/image-layout-validation.txt
+          grep -q 'header_dtb_entries=1' ../build-output/image-layout-validation.txt
+          grep -q "ramdisk_sha256=$(cat ../build-output/boot-fixture.img.ramdisk.sha256)" ../build-output/image-layout-validation.txt
+          rm -f ../build-output/boot-fixture.img ../build-output/boot-fixture.img.ramdisk.sha256
+
           date -u +%Y-%m-%dT%H:%M:%SZ > ../build-output/build-timestamp.txt
           cat > ../build-output/build-command.txt <<'EOF'
           export LOCALVERSION=
@@ -196,6 +309,8 @@ jobs:
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
           # baseline built and verified first; then:
+          python3 packaging/scripts/integrate-kernelsu.py --kernel-dir kernel --ksu-dir KernelSU
+          scripts/kconfig/merge_config.sh -m -O out out/.config ../packaging/configs/rosemary-android.config
           scripts/config --file out/.config --set-str LOCALVERSION "-NBKERNEL"
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image.gz-dtb
@@ -290,6 +405,10 @@ jobs:
           test -s "$build_dir/kernel.release"
           test -s "$build_dir/build-timestamp.txt"
           test "$(cat "$build_dir/kernel.release")" = "5.10.214-NBKERNEL"
+          test -s "$build_dir/env-info.txt"
+          test -s "$build_dir/kernelsu-build-evidence.txt"
+          python3 packaging/scripts/package.py validate-config "$build_dir/kernel.config" 2>&1 | tee validate-config.log
+          grep -q 'kernelsu_version=32767' "$build_dir/kernelsu-build-evidence.txt"
           echo "build_dir=$build_dir" >> "$GITHUB_OUTPUT"
           find "$build_dir" -maxdepth 3 -type f -printf '%P\n' | sort
 
@@ -340,6 +459,12 @@ jobs:
           unzip -Z1 "$zip_path" | tee -a package.log
           echo "== Dist files ==" | tee -a package.log
           find dist -type f -printf '%P %s bytes\n' | sort | tee -a package.log
+          grep -q '^kernelsu_commit=fdd2012b811825045f757d6dc502707558f140f7$' dist/BUILD_INFO.txt
+          grep -q '^kernelsu_tag=v3.3.2$' dist/BUILD_INFO.txt
+          grep -q '^kernelsu_version=32767$' dist/BUILD_INFO.txt
+          grep -q '^device_boot_test=NOT TESTED$' dist/BUILD_INFO.txt
+          grep -q '^hardware_validation=NOT TESTED$' dist/BUILD_INFO.txt
+          unzip -Z1 "$zip_path" | grep -qx 'nbk-backup.sh'
           echo "== BUILD_INFO.txt ==" | tee -a package.log
           cat dist/BUILD_INFO.txt | tee -a package.log
 
@@ -379,5 +504,62 @@ jobs:
         with:
           name: NBKERNEL-5.10-package-log-${{ github.run_number }}
           path: package.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  validation-summary:
+    name: Validation summary (PASS / FAIL / NOT TESTED)
+    needs: [packaging-tests, build-legacy, package-recovery]
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Write machine-readable validation summary to job summary and artifact
+        env:
+          RESULT_TESTS: ${{ needs.packaging-tests.result }}
+          RESULT_BUILD: ${{ needs.build-legacy.result }}
+          RESULT_PACKAGE: ${{ needs.package-recovery.result }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY' | tee validation-summary.txt
+          import os
+          def label(result):
+              return "PASS" if result == "success" else "FAIL"
+          rows = [
+              ("Host packaging/installer/device-rejection tests", label(os.environ["RESULT_TESTS"])),
+              ("Pinned source + compiler/env recording", label(os.environ["RESULT_BUILD"])),
+              ("Clean baseline 5.10.214-Genesis build", label(os.environ["RESULT_BUILD"])),
+              ("NBKERNEL config + official KernelSU v3.3.2 build", label(os.environ["RESULT_BUILD"])),
+              ("Effective config / Binder / shared memory / modules / KSU validation", label(os.environ["RESULT_BUILD"])),
+              ("DTB / DTBO / Android boot v2 layout validation (structural)", label(os.environ["RESULT_BUILD"])),
+              ("Recovery ZIP build + checksum + layout validation", label(os.environ["RESULT_PACKAGE"])),
+              ("Device boot on rosemary phone", "NOT TESTED"),
+              ("Android 17 userspace / Binder / hardware runtime", "NOT TESTED"),
+              ("KernelSU manager/root runtime on phone", "NOT TESTED"),
+              ("Vendor 4.19 module ABI loading on 5.10", "NOT TESTED"),
+              ("Recovery backup/restore on real phone", "NOT TESTED"),
+          ]
+          print(f"NBKERNEL CI validation summary run={os.environ['RUN_NUMBER']} commit={os.environ['COMMIT']}")
+          print(f"run_url={os.environ['RUN_URL']}")
+          print("Release status: COMPILED - NOT DEVICE VALIDATED" if all(r == "PASS" for _, r in rows if r != "NOT TESTED") else "Release status: NOT COMPLETE")
+          for name, status in rows:
+              print(f"{status}: {name}")
+          print("Artifacts:")
+          print(f"  NBKERNEL-5.10-build-{os.environ['RUN_NUMBER']}")
+          print(f"  NBKERNEL-rosemary-5.10-recovery-{os.environ['RUN_NUMBER']}")
+          print(f"  NBKERNEL-5.10-packaging-tests-{os.environ['RUN_NUMBER']}")
+          print(f"  NBKERNEL-5.10-package-log-{os.environ['RUN_NUMBER']}")
+          PY
+          cat validation-summary.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload validation summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NBKERNEL-5.10-validation-summary-${{ github.run_number }}
+          path: validation-summary.txt
           if-no-files-found: warn
           retention-days: 14

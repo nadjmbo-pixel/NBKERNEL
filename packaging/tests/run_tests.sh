@@ -6,6 +6,9 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PKG="$ROOT/packaging/scripts/package.py"
 FETCH_AK3="$ROOT/packaging/scripts/fetch-anykernel3.sh"
+FETCH_KSU="$ROOT/packaging/scripts/fetch-kernelsu.sh"
+INTEGRATE_KSU="$ROOT/packaging/scripts/integrate-kernelsu.py"
+CONFIG_FRAGMENT="$ROOT/packaging/configs/rosemary-android.config"
 OVERLAY="$ROOT/packaging/anykernel"
 AK3_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
 AK3_TARBALL_SHA="792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2"
@@ -47,6 +50,9 @@ expect_fail_contains() {
 echo "== Static syntax checks =="
 expect_ok "sh -n anykernel.sh" sh -n "$OVERLAY/anykernel.sh"
 expect_ok "sh -n nbk-preflight.sh" sh -n "$OVERLAY/nbk-preflight.sh"
+expect_ok "sh -n nbk-backup.sh" sh -n "$OVERLAY/nbk-backup.sh"
+expect_ok "bash -n fetch-kernelsu.sh" bash -n "$FETCH_KSU"
+expect_ok "python3 -m py_compile integrate-kernelsu.py" python3 -m py_compile "$INTEGRATE_KSU"
 expect_ok "bash -n run_tests.sh" bash -n "$0"
 expect_ok "python3 -m py_compile package.py" python3 -m py_compile "$PKG"
 
@@ -55,6 +61,7 @@ AKHOME="$TMP/akhome"
 mkdir -p "$AKHOME/tools" "$TMP/bin"
 cp "$OVERLAY/anykernel.sh" "$AKHOME/anykernel.sh"
 cp "$OVERLAY/nbk-preflight.sh" "$AKHOME/nbk-preflight.sh"
+cp "$OVERLAY/nbk-backup.sh" "$AKHOME/nbk-backup.sh"
 
 cat >"$AKHOME/tools/ak3-core.sh" <<'STUB'
 # Host-test stub emulating only the AK3 variables/functions needed by anykernel.sh.
@@ -62,7 +69,15 @@ cat >"$AKHOME/tools/ak3-core.sh" <<'STUB'
 AKHOME="${AKHOME:-$PWD}"
 ui_print() { printf '%s\n' "$*" >> "${NBK_TEST_LOG:?}"; }
 abort() { printf 'ABORT: %s\n' "$*" >> "${NBK_TEST_LOG:?}"; exit 1; }
-dump_boot() { printf 'CALLED:dump_boot\n' >> "${NBK_TEST_LOG:?}"; }
+dump_boot() {
+  printf 'CALLED:dump_boot\n' >> "${NBK_TEST_LOG:?}"
+  BOOTIMG="$AKHOME/boot.img"
+  if [ "${NBK_TEST_EMPTY_BOOTIMG:-0}" = "1" ]; then
+    : > "$BOOTIMG"
+  else
+    printf 'NBKERNEL mock dumped boot image slot=%s block=%s\n' "$SLOT" "$BLOCK" > "$BOOTIMG"
+  fi
+}
 write_boot() { printf 'CALLED:write_boot\n' >> "${NBK_TEST_LOG:?}"; }
 SLOT="${NBK_TEST_SLOT-}"
 BLOCK=""
@@ -103,8 +118,11 @@ make_byname() {
 FLOW_LOG="$TMP/flow.log"
 FLOW_OUT="$TMP/flow.out"
 run_flow() {
-  local slot="$1" byname="$2" device="${3-rosemary}" force="${4-}"
+  local slot="$1" byname="$2" device="${3-rosemary}" force="${4-}" backup_dir="${5-$TMP/backup}"
   : >"$FLOW_LOG"
+  if [ "$backup_dir" = "$TMP/backup" ]; then
+    rm -rf "$TMP/backup"
+  fi
   (
     cd "$AKHOME"
     env PATH="$TMP/bin:$PATH" \
@@ -113,6 +131,8 @@ run_flow() {
       NBK_TEST_BYNAME="$byname" \
       NBK_TEST_DEVICE="$device" \
       NBK_TEST_FORCE_BLOCK="$force" \
+      NBK_BACKUP_DIR="$backup_dir" \
+      NBK_TEST_EMPTY_BOOTIMG="${NBK_TEST_EMPTY_BOOTIMG-0}" \
       sh anykernel.sh
   ) >"$FLOW_OUT" 2>&1
 }
@@ -121,7 +141,9 @@ expect_flow_ok() {
   local desc="$1"; shift
   local rc=0
   run_flow "$@" || rc=$?
-  if [ "$rc" -eq 0 ] && grep -q '^CALLED:dump_boot$' "$FLOW_LOG" && grep -q '^CALLED:write_boot$' "$FLOW_LOG" && ! grep -q '^ABORT:' "$FLOW_LOG"; then
+  local bak
+  bak="$(find "$TMP/backup" -maxdepth 1 -type f -name 'boot_*.img' 2>/dev/null | head -n1 || true)"
+  if [ "$rc" -eq 0 ] && grep -q '^CALLED:dump_boot$' "$FLOW_LOG" && grep -q '^CALLED:write_boot$' "$FLOW_LOG" && ! grep -q '^ABORT:' "$FLOW_LOG" && [ -n "$bak" ] && [ -f "$bak.sha256" ] && [ -f "$bak.txt" ] && cmp -s "$bak" "$AKHOME/boot.img"; then
     pass "$desc"
   else
     fail "$desc (rc=$rc)"
@@ -141,6 +163,18 @@ expect_flow_abort() {
   fi
 }
 
+expect_backup_abort() {
+  local desc="$1" needle="$2"; shift 2
+  local rc=0
+  run_flow "$@" || rc=$?
+  if [ "$rc" -ne 0 ] && grep -q -- "$needle" "$FLOW_LOG" && grep -q '^CALLED:dump_boot$' "$FLOW_LOG" && ! grep -q '^CALLED:write_boot$' "$FLOW_LOG"; then
+    pass "$desc"
+  else
+    fail "$desc (rc=$rc, expected '$needle' after dump_boot and before write_boot)"
+    cat "$FLOW_LOG" "$FLOW_OUT" >&2
+  fi
+}
+
 BYNAME_A="$TMP/by-name-a"
 BYNAME_B="$TMP/by-name-b"
 BYNAME_EMPTY="$TMP/by-name-empty"
@@ -154,6 +188,14 @@ make_byname "$BYNAME_C" boot_c
 
 expect_flow_ok "happy path: rosemary slot _a resolves boot_a and reaches AK3 dump_boot/write_boot (stubbed)" _a "$BYNAME_A" rosemary ""
 grep -q "Boot target: $BYNAME_A/boot_a" "$FLOW_LOG" && pass "slot _a targets boot_a path" || { fail "slot _a path"; cat "$FLOW_LOG" >&2; }
+dump_line="$(grep -n '^CALLED:dump_boot$' "$FLOW_LOG" | cut -d: -f1)"
+backup_line="$(grep -n '^Boot backup created:' "$FLOW_LOG" | cut -d: -f1)"
+write_line="$(grep -n '^CALLED:write_boot$' "$FLOW_LOG" | cut -d: -f1)"
+if [ -n "$dump_line" ] && [ -n "$backup_line" ] && [ -n "$write_line" ] && [ "$dump_line" -lt "$backup_line" ] && [ "$backup_line" -lt "$write_line" ]; then
+  pass "backup occurs after dump_boot and before write_boot"
+else
+  fail "backup order wrong (dump=$dump_line backup=$backup_line write=$write_line)"
+fi
 expect_flow_ok "happy path: rosemary slot _b resolves boot_b and reaches AK3 dump_boot/write_boot (stubbed)" _b "$BYNAME_B" rosemary ""
 grep -q "Boot target: $BYNAME_B/boot_b" "$FLOW_LOG" && pass "slot _b targets boot_b path" || { fail "slot _b path"; cat "$FLOW_LOG" >&2; }
 
@@ -174,6 +216,88 @@ mv "$TMP/Image.gz-dtb.saved" "$AKHOME/Image.gz-dtb"
 : >"$AKHOME/dtbo"
 expect_flow_abort "unexpected dtbo payload aborts before any write" "unexpected optional partition payload" _a "$BYNAME_A" rosemary ""
 rm -f "$AKHOME/dtbo"
+: >"$TMP/not-a-dir"
+expect_flow_abort "unwritable backup directory aborts before dump_boot/write_boot" "configured backup directory is not writable" _a "$BYNAME_A" rosemary "" "$TMP/not-a-dir/backup"
+mkdir -p "$TMP/backup-fail"
+NBK_TEST_EMPTY_BOOTIMG=1 expect_backup_abort "empty dumped boot image aborts after dump_boot and before write_boot" "boot image .* is missing or empty" _a "$BYNAME_A" rosemary ""
+unset NBK_TEST_EMPTY_BOOTIMG || true
+
+echo "== Config fragment / effective config validation tests =="
+python3 - "$CONFIG_FRAGMENT" "$TMP/effective.config" <<'PY'
+import sys
+from pathlib import Path
+frag = Path(sys.argv[1]).read_text()
+out = []
+for line in frag.splitlines():
+    line = line.strip()
+    if line.startswith('CONFIG_'):
+        out.append(line)
+out.append('CONFIG_LOCALVERSION="-NBKERNEL"')
+Path(sys.argv[2]).write_text('\n'.join(out) + '\n')
+PY
+expect_ok "validate synthetic effective Android config" python3 "$PKG" validate-config "$TMP/effective.config"
+sed '/^CONFIG_KSU=/d' "$TMP/effective.config" > "$TMP/no-ksu.config"
+expect_fail_contains "effective config rejects missing CONFIG_KSU" "CONFIG_KSU must be =y" python3 "$PKG" validate-config "$TMP/no-ksu.config"
+sed '/^CONFIG_ANDROID_BINDER_IPC=/d' "$TMP/effective.config" > "$TMP/no-binder.config"
+expect_fail_contains "effective config rejects missing binder" "CONFIG_ANDROID_BINDER_IPC must be =y" python3 "$PKG" validate-config "$TMP/no-binder.config"
+
+echo "== KernelSU source provenance validation tests =="
+KSU_DIR="${NBK_TEST_KSU_DIR:-}"
+if [ -z "$KSU_DIR" ]; then
+  KSU_DIR="$TMP/KernelSU"
+  expect_ok "fetch and verify pinned official KernelSU v3.3.2 with full history" bash "$FETCH_KSU" "$KSU_DIR"
+fi
+expect_ok "validate official KernelSU tag/commit/history/license pins" python3 "$INTEGRATE_KSU" --ksu-dir "$KSU_DIR" --validate-ksu-only
+BADKSU="$TMP/bad-ksu"
+mkdir -p "$BADKSU"
+git -C "$BADKSU" init -q
+git -C "$BADKSU" config user.email test@example.invalid
+git -C "$BADKSU" config user.name test
+printf 'fake\n' >"$BADKSU/LICENSE"
+git -C "$BADKSU" add LICENSE
+git -C "$BADKSU" commit -qm fixture
+expect_fail_contains "KernelSU validation rejects wrong commit" "KernelSU HEAD" python3 "$INTEGRATE_KSU" --ksu-dir "$BADKSU" --validate-ksu-only
+expect_fail_contains "KernelSU integration rejects unpinned kernel driver files" "invalid kernel tree" python3 "$INTEGRATE_KSU" --kernel-dir "$TMP/not-a-kernel" --ksu-dir "$KSU_DIR" --check-only
+
+echo "== Boot v2 / DTBO / FDT structural validation tests =="
+python3 - "$TMP/boot-fixture.img" "$TMP/boot-bad.img" <<'PY'
+import gzip, struct, sys
+from pathlib import Path
+def fdt():
+    strings = b'test\0'
+    struct_blk = struct.pack('>I', 1) + struct.pack('>I', 0) + b'\0'*8 + struct.pack('>I', 2)
+    struct_blk += struct.pack('>I', 9) + struct.pack('>I', 0) + b'\0'*8 + struct.pack('>I', 0)
+    struct_blk += struct.pack('>I', 0xdeadbeef)
+    off_rsv = 40
+    off_struct = 56
+    off_strings = off_struct + len(struct_blk)
+    total = off_strings + len(strings)
+    hdr = struct.pack('>IIIIIIIIII', 0xD00DFEED, total, off_struct, off_strings, off_rsv, 17, 16, 0, len(strings), len(struct_blk))
+    rsv = b'\0' * 16
+    return hdr + rsv + struct_blk + strings
+page = 2048
+raw = bytearray(4096)
+raw[0x38:0x3C] = b'ARM\x64'
+kernel = gzip.compress(bytes(raw), mtime=0) + fdt()
+ramdisk = gzip.compress(b'mock-ramdisk', mtime=0)
+f0 = fdt()
+dtbo = struct.pack('>IIIIIII', 0xD7B7AB1E, 64 + len(f0), 32, 32, 1, 32, 0) + b'\0'*4
+dtbo = dtbo + struct.pack('>IIIII', len(f0), 64, 0, 0, 0) + b'\0'*12 + f0
+pg = lambda n: (n + page - 1) // page * page
+hdr = bytearray(page)
+struct.pack_into('<8sIIIIII', hdr, 0, b'ANDROID!', len(kernel), 0x10008000, len(ramdisk), 0x11000000, 0, 0)
+struct.pack_into('<II', hdr, 32, 0x10000100, page)
+struct.pack_into('<I', hdr, 40, 2)
+struct.pack_into('<I', hdr, 44, 0x18000189)
+struct.pack_into('<I', hdr, 1644, 1660)
+struct.pack_into('<I', hdr, 1648, len(dtbo))
+struct.pack_into('<Q', hdr, 1652, 0x11f00000)
+img = bytes(hdr) + kernel + b'\0' * (pg(len(kernel)) - len(kernel)) + ramdisk + b'\0' * (pg(len(ramdisk)) - len(ramdisk)) + dtbo
+Path(sys.argv[1]).write_bytes(img)
+Path(sys.argv[2]).write_bytes(b'NOTBOOT' + img[8:])
+PY
+expect_ok "validate synthetic boot v2 with DTBO header section and appended FDT" python3 "$PKG" validate-boot "$TMP/boot-fixture.img"
+expect_fail_contains "validate-boot rejects non-ANDROID! header" "missing ANDROID! magic" python3 "$PKG" validate-boot "$TMP/boot-bad.img"
 
 echo "== Branding / Telegram validation tests =="
 BANNER_FILE="$TMP/banner"
