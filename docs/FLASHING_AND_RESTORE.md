@@ -22,6 +22,11 @@
 
 - File pattern:
   `NBKERNEL-rosemary-5.10-5.10.214-NBKERNEL-recovery.zip`
+- Current CI artifact (run `50836331748`, artifact
+  `NBKERNEL-rosemary-5.10-recovery-4`): 16,922,954 bytes, SHA-256
+  `bf2c77d84b0d75a27aa8fd2f9c550a3d3c21985be2333cdcd26143dcad69c41d`.
+  Always re-verify the ZIP you actually download against the artifact's
+  `SHA256SUMS` and `BUILD_INFO.txt`; rebuilds produce new hashes.
 - Type: **AnyKernel3 recovery ZIP** (recovery-flashable kernel package).
 - This is **not** a Magisk module ZIP and **not** a KernelSU module/LKM ZIP.
   Do not use Magisk/KernelSU "install module from storage" actions for it.
@@ -57,7 +62,12 @@ upstream AnyKernel3 template (`osm0sis/AnyKernel3` commit
    rejects any unexpected `dtbo`/`dtb`/DLKM/other partition payloads.
 5. Unpacks the existing active boot image with AnyKernel3/magiskboot,
    preserves its existing ramdisk (no ramdisk patches are shipped), replaces
-   only the kernel payload, and repacks the boot image.
+   only the kernel payload, and repacks the boot image. In run `50836331748`
+   the `Image.gz-dtb` payload had **no appended DTB bytes** (identical to
+   `Image.gz`); the built `mt6785.dtb`/`rosemary.dtb` files are separate
+   diagnostic artifacts and are **not** flashed, so the installer keeps the
+   existing boot-image DTB. Kernel compatibility with that existing DTB is
+   **untested**.
 6. Writes only the active boot slot. It does **not** modify `dtbo`, `vbmeta`,
    `userdata`, or other partitions, does not patch vbmeta/AVB
    (`PATCH_VBMETA_FLAG=0`), and does not wipe/format anything.

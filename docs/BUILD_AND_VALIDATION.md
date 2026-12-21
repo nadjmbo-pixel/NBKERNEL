@@ -156,16 +156,91 @@ target mock paths under a temporary directory, never a real device.
 
 ## GitHub Actions run result (branch `opencode/rosemary-5.10-work`)
 
-Status when this document was committed: workflow triggered on push to
-`opencode/rosemary-5.10-work`; exact run ID, commit, compiler version,
-artifact names/sizes, and SHA-256 hashes are appended below after the run
-completes.
+Successful run: [Actions run 50836331748](https://github.com/nadjmbo-pixel/NBKERNEL/actions/runs/50836331748)
+(run #4 of workflow `NBKERNEL 5.10 - build and validate recovery package`).
 
-- Workflow run: **pending first run**
-- Baseline build: **pending**
-- Branded build: **pending**
-- Packaging tests on Actions: **pending**
-- Recovery ZIP / dist artifact: **pending**
+- Branch / commit: `opencode/rosemary-5.10-work` at
+  `024ff8572851e7a1f475aa17336abc91829db21e`; run created
+  `2026-12-21T15:38:53Z`.
+- Jobs: `packaging-tests` **success** (9s), `build-legacy` **success**
+  (11m 25s), `package-recovery` **success** (9s). No GitHub Release was
+  published, no Telegram message was sent, no secret/PAT was used, and no
+  phone or partition was accessed or modified.
+- Actions packaging tests: **PASSED=72 FAILED=0 — ALL HOST
+  PACKAGING/INSTALLER TESTS PASSED** (`NBKERNEL-5.10-packaging-tests-4`).
+- Baseline build: pinned source built unmodified with `export LOCALVERSION=`
+  and `LLVM=1 LLVM_IAS=1`; strict check passed with release
+  `5.10.214-Genesis` (`baseline.kernel.release`, 17 bytes). The full
+  `baseline.config` vs `kernel.config` diff is exactly one line:
+  `CONFIG_LOCALVERSION="-Genesis"` -> `CONFIG_LOCALVERSION="-NBKERNEL"`.
+- Branded build: strict check passed with release `5.10.214-NBKERNEL`
+  (`kernel.release`, 18 bytes); `Image` embeds
+  `Linux version 5.10.214-NBKERNEL (...) #2 SMP PREEMPT Mon Dec 21 15:50:07 UTC 2026`;
+  build timestamp `2026-12-21T15:50:12Z`.
+- Environment: `ubuntu-22.04`, Android Clang r522817 bundle
+  (`Android (11967740, +pgo, +bolt, +lto, +mlgo, based on r522817) clang version 18.0.1
+  (https://android.googlesource.com/toolchain/llvm-project d8003a456d14a3deb8054cdaa529ffbf02d9b262)`),
+  LLD 18.0.1, clang archive SHA-256
+  `379100f21159561b5c007c85dfc7acf8f0febf87384463adbd7371300d94491e`,
+  GNU Make 4.3, Python 3.10.12.
+- Source identity: `Youffx/android_kernel_xiaomi_mt6785_5.10` @
+  `2c84baa27eb6131c0314d4494f57980c12c0c5e8`;
+  `rosemary_defconfig` SHA-256
+  `7975a623c21d4d7119f26e5e59bc264f66177a98600b642db76e82a851ad6e23`;
+  `COPYING` SHA-256
+  `fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0`.
+- Build outputs from this exact run:
+  - `Image`: 34,880,000 bytes, SHA-256 `03b1c701d0249a20dfb7e5a46add1967ed720f35939af373a787ced5cacf8442`.
+  - `Image.gz`: 13,856,562 bytes, SHA-256 `f8ccc8e43f5905a3148385e5b8e13dda7b1d004ef68adad96eb48af842b32dcb`.
+  - `Image.gz-dtb`: 13,856,562 bytes, SHA-256 `f8ccc8e43f5905a3148385e5b8e13dda7b1d004ef68adad96eb48af842b32dcb`
+    (byte-identical to `Image.gz`; **0 appended DTB bytes**; gzip decompresses to the 34,880,000-byte ARM64 `Image`).
+  - `dtbs/mt6785.dtb`: 169,964 bytes, SHA-256 `ff35bf317754f7b3b83c6a31999cf00f3a02b5477f5646f8d7bf62c2f3824e8e`.
+  - `dtbs/rosemary.dtb`: 50,448 bytes, SHA-256 `278566f972847449c1db20d01270c5c80c7521885f8a3beaea23a29bb3c90b44`.
+  - `System.map`: 3,913,095 bytes, SHA-256 `c21f3ef36591a07d79dfad83888627f24178bece56ccb7bcfa2c03a60dd21083`.
+  - `kernel.config`: 162,109 bytes, SHA-256 `952070304db1f989c711e1cd17c918b867cd8728ee77a2d6a8e7396fc5e46ed4`.
+- Recovery ZIP: `NBKERNEL-rosemary-5.10-5.10.214-NBKERNEL-recovery.zip`,
+  **16,922,954 bytes**, SHA-256
+  `bf2c77d84b0d75a27aa8fd2f9c550a3d3c21985be2333cdcd26143dcad69c41d`,
+  16 entries, payload SHA-256 `f8ccc8e43f5905a3148385e5b8e13dda7b1d004ef68adad96eb48af842b32dcb`.
+  Packaging validated the ZIP before/after copy, verified all **26** checksums
+  in `SHA256SUMS` (both `package.py` and `sha256sum -c`), passed `unzip -t`,
+  and printed the ZIP layout/`BUILD_INFO.txt` to `package.log`.
+- DTB payload note: this build's `Image.gz-dtb` contains **no appended DTB
+  bytes** (it is identical to `Image.gz`). The compiled `mt6785.dtb` and
+  `rosemary.dtb` are delivered as separate validated dist artifacts, not in
+  the recovery ZIP. AnyKernel3 therefore repacks with the existing boot-image
+  DTB; kernel/DTB binding compatibility with that existing DTB remains
+  **UNTESTED**.
+- Earlier CI attempts in this branch failed before packaging: run
+  `50827354162` used an unproven mixed GNU-binutils/ccache recipe and failed
+  the baseline build; run `50832396284` switched to the verified
+  `LLVM=1 LLVM_IAS=1` recipe, built successfully, then failed the strict
+  baseline release assertion because `scripts/setlocalversion` appended `+`
+  on the untagged checkout. Exporting empty `LOCALVERSION=` fixed that, and
+  run `50836331748` passed every gate.
+
+### Actions artifacts (run #4)
+
+GitHub reports the following artifact archive sizes/digests (these digests are
+for GitHub's outer artifact ZIP, not the inner recovery ZIP):
+
+| Artifact | Role | GitHub size | GitHub artifact digest | Retention |
+|---|---|---|---|---|
+| `NBKERNEL-rosemary-5.10-recovery-4` | `dist/**` (recovery ZIP, raw `Image`, `Image.gz`, `Image.gz-dtb`, `dtbs/`, config, `System.map`, `BUILD_INFO.txt`, `SHA256SUMS`, logs/metadata) + `package.log` | 57.1 MB | `sha256:8b82e58567e0086ee0545ededa2f7626193f17efbb196356185419406a0adfc0` | 30 days |
+| `NBKERNEL-5.10-build-4` | build outputs, baseline/branding configs/logs, toolchain/source metadata | 40.9 MB | `sha256:b07105cf03371c33ff87c96597872653e31056e40cb29a931e8463a7eadf8511` | 14 days |
+| `NBKERNEL-5.10-packaging-tests-4` | Actions packaging test log (`PASSED=72 FAILED=0`) | 1.33 KB | `sha256:30aa9a859370bb60be9f037776827ff33c8664224007d969933331a150fb51a3` | 14 days |
+| `NBKERNEL-5.10-package-log-4` | package validation log including `BUILD_INFO.txt` and dist file list | 2.46 KB | `sha256:939c7ecb90e4a565d62f5f757eb355d2c4be5135af6b8e955c5f4077019cc665` | 14 days |
+
+Download artifacts from the Actions run page
+(<https://github.com/nadjmbo-pixel/NBKERNEL/actions/runs/50836331748>);
+GitHub may require being signed in. The raw kernel was not flashed anywhere.
+Final status:
+
+- Workflow run: **SUCCESS** (`50836331748`, run #4)
+- Baseline build: **SUCCESS** (`5.10.214-Genesis`, unmodified config)
+- Branded build: **SUCCESS** (`5.10.214-NBKERNEL`, config diff = localversion only)
+- Packaging tests on Actions: **SUCCESS** (`PASSED=72 FAILED=0`)
+- Recovery ZIP / dist artifact: **BUILT + PACKAGE CHECKS PASSED**
 - Device boot test: **NOT TESTED**
 - Hardware validation: **NOT TESTED**
 - Phone flashed/modified: **no**
@@ -176,14 +251,16 @@ completes.
    `CONFIG_LOCALVERSION="-Genesis"` and `CONFIG_LOCALVERSION_AUTO` is not set.
 2. Pinned DTS Makefile builds `mt6785.dtb` and `rosemary.dtb` from
    `arch/arm64/boot/dts/mediatek/`; `Image.gz-dtb` depends on `dtbs` and
-   `Image.gz`. `CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES` is not set, so
-   `Image.gz-dtb` is expected to equal `Image.gz`; the workflow/package script
-   record the actual comparison rather than assuming it.
+   `Image.gz`. `CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES` is not set, and
+   run `50836331748` confirmed `Image.gz-dtb` is byte-identical to `Image.gz`
+   with **0 appended DTB bytes** (`payload-comparison.txt`).
 3. `rosemary_defconfig` does **not** explicitly enable
-   `CONFIG_ANDROID_BINDER_IPC` or `CONFIG_ASHMEM` (their Kconfig defaults are
-   `n`), even though Binder/ashmem driver sources exist. This is a flagged
-   Android userspace/boot risk in `docs/ROSEMARY_COMPATIBILITY.md`; it was not
-   silently changed in this build-only pass.
+   `CONFIG_ANDROID_BINDER_IPC` or `CONFIG_ASHMEM`; effective `kernel.config`
+   from run `50836331748` confirms `# CONFIG_ANDROID_BINDER_IPC is not set`
+   and `# CONFIG_ASHMEM is not set` even though Binder/ashmem driver sources
+   exist. It also confirms `# CONFIG_MODULES is not set`. These are flagged
+   Android userspace/boot risks in `docs/ROSEMARY_COMPATIBILITY.md`; they were
+   not silently changed in this build-only pass.
 4. No KernelSU integration exists in the pinned 5.10 tree; 4.19 SukiSU patches
    were not applied. KernelSU root is not claimed/provided.
 5. No runtime boot, display, touch, camera, audio, GPU, modem, Wi-Fi/Bluetooth,

@@ -49,6 +49,7 @@ Large upstream kernel trees are fetched at pinned commits during CI instead of d
 - Pinned tree `COPYING` states `GPL-2.0 WITH Linux-syscall-note`; inspected MTK/DTS headers use `SPDX-License-Identifier: GPL-2.0` with MediaTek copyright notices. A full per-file/vendor notice audit remains pending.
 - Four secondary reference files from `Youffx/Youffx@master:.github/mt6785/` were diffed against the pinned 5.10 files and rejected; see `docs/MT6785_REFERENCE_DIFF.md`. No reference kernel file was copied.
 - Do not apply `sukisu/*.patch` (4.19-specific) to Linux 5.10. Pinned 5.10 source contains no KernelSU integration/hooks.
+- CI run `50836331748` (run #4, commit `024ff85`) built baseline `5.10.214-Genesis` and branded `5.10.214-NBKERNEL` on `ubuntu-22.04` with Android Clang r522817, `LLVM=1 LLVM_IAS=1`; the baseline vs branded `kernel.config` diff was exactly the single `CONFIG_LOCALVERSION` line. Effective config confirms `# CONFIG_ANDROID_BINDER_IPC is not set`, `# CONFIG_ASHMEM is not set`, `# CONFIG_MODULES is not set`. `Image.gz-dtb` had 0 appended DTB bytes; see `docs/BUILD_AND_VALIDATION.md` for hashes and artifacts.
 
 ## Pending
 - Full per-file/vendor license and notice review of the pinned kernel tree and upstream packaging binaries.

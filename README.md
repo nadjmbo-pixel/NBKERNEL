@@ -3,7 +3,7 @@
 Maintainer: nbnadjm
 Device: Xiaomi Redmi Note 10S (rosemary), MediaTek MT6785
 Target: Linux 5.10
-Status: experimental port and build preparation
+Status: experimental port; CI build + packaging passed in run 50836331748; device boot/hardware NOT TESTED
 
 NBKERNEL aims to adapt a genuine Linux 5.10 kernel for rosemary while preserving hardware support. The eventual kernel local version should display NBKERNEL (for example, 5.10.x-NBKERNEL), without falsifying the upstream Linux version.
 
@@ -48,6 +48,6 @@ The workflow `.github/workflows/build-5.10.yml` runs host packaging/installer te
 - `NBKERNEL-5.10-build-<run_number>` — build outputs and baseline/branding logs.
 - `NBKERNEL-5.10-packaging-tests-<run_number>` and `NBKERNEL-5.10-package-log-<run_number>` — test and package logs.
 
-Once logged into GitHub, download artifacts from the repository's Actions run page. No phone was flashed, rebooted, sideloaded, or modified while building or packaging.
+Latest successful run: [Actions run 50836331748](https://github.com/nadjmbo-pixel/NBKERNEL/actions/runs/50836331748) (run #4, commit `024ff85`) produced artifacts named `NBKERNEL-rosemary-5.10-recovery-4`, `NBKERNEL-5.10-build-4`, `NBKERNEL-5.10-packaging-tests-4`, and `NBKERNEL-5.10-package-log-4`. The recovery ZIP inside is `NBKERNEL-rosemary-5.10-5.10.214-NBKERNEL-recovery.zip` (16,922,954 bytes; SHA-256 `bf2c77d84b0d75a27aa8fd2f9c550a3d3c21985be2333cdcd26143dcad69c41d`). Download artifacts from the Actions run page (GitHub login may be required). No phone was flashed, rebooted, sideloaded, or modified while building or packaging.
 
-Truthful status: `BUILD SUCCESS` / `PACKAGE CHECKS PASSED` (when the Actions run completes) — `DEVICE BOOT TEST: NOT TESTED` — `HARDWARE VALIDATION: NOT TESTED`.
+Truthful status: `BUILD SUCCESS` / `PACKAGE CHECKS PASSED` (run 50836331748) — `DEVICE BOOT TEST: NOT TESTED` — `HARDWARE VALIDATION: NOT TESTED`.
